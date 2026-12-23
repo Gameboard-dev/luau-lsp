@@ -159,4 +159,45 @@ local x: { string } = {}
     CHECK_EQ(real->tokenType, lsp::SemanticTokenTypes::Type);
 }
 
+TEST_CASE_FIXTURE(Fixture, "types_in_backticks_in_comments_have_semantic_tokens")
+{
+    newDocument("required.luau", R"(
+        export type Bar = { y: number }
+        return {}
+    )");
+
+    auto uri = newDocument("main.luau", R"(
+        type Foo = { x: number }
+        local Required = require("./required.luau")
+        -- Foo `Foo` `Unknown` ``Foo`` `Required.Bar` é `Foo`
+    )");
+    workspace.checkStrict(workspace.fileResolver.getModuleName(uri), nullptr);
+
+    auto moduleName = workspace.fileResolver.getModuleName(uri);
+    auto module = workspace.getModule(moduleName, /* forAutocomplete: */ true);
+    auto sourceModule = workspace.frontend.getSourceModule(moduleName);
+    auto textDocument = workspace.fileResolver.getTextDocument(uri);
+    REQUIRE(module);
+    REQUIRE(sourceModule);
+    REQUIRE(textDocument);
+
+    std::vector<SemanticToken> tokens;
+    addCommentTypeTokens(tokens, *module, *sourceModule, *textDocument);
+
+    REQUIRE_EQ(tokens.size(), 4);
+    CHECK((tokens[0].start == Luau::Position{3, 16}));
+    CHECK((tokens[0].end == Luau::Position{3, 19}));
+    CHECK_EQ(tokens[0].tokenType, lsp::SemanticTokenTypes::Type);
+
+    CHECK((tokens[1].start == Luau::Position{3, 40}));
+    CHECK((tokens[1].end == Luau::Position{3, 48}));
+    CHECK_EQ(tokens[1].tokenType, lsp::SemanticTokenTypes::Namespace);
+    CHECK((tokens[2].start == Luau::Position{3, 49}));
+    CHECK((tokens[2].end == Luau::Position{3, 52}));
+    CHECK_EQ(tokens[2].tokenType, lsp::SemanticTokenTypes::Type);
+
+    // The accented letter is two bytes, but one character to the editor
+    CHECK((textDocument->convertPosition(tokens[3].start) == lsp::Position{3, 57}));
+}
+
 TEST_SUITE_END();

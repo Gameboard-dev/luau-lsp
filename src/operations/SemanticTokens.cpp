@@ -2,6 +2,7 @@
 #include "LSP/Workspace.hpp"
 
 #include "Luau/AstQuery.h"
+#include "LSP/CommentTypes.hpp"
 #include "LSP/LuauExt.hpp"
 
 static void fillBuiltinGlobals(std::unordered_map<Luau::AstName, Luau::TypeId>& builtins, const Luau::AstNameTable& names, const Luau::ScopePtr& env)
@@ -352,6 +353,25 @@ std::vector<SemanticToken> getSemanticTokens(const Luau::Frontend& frontend, con
     return visitor.tokens;
 }
 
+void addCommentTypeTokens(
+    std::vector<SemanticToken>& tokens, const Luau::Module& module, const Luau::SourceModule& sourceModule, const TextDocument& textDocument)
+{
+    for (const auto& reference : findCommentTypeReferences(sourceModule, textDocument))
+    {
+        if (!resolveCommentTypeReference(module, reference))
+            continue;
+
+        auto nameStart = reference.location.begin;
+        if (reference.prefix)
+        {
+            Luau::Position prefixEnd{nameStart.line, nameStart.column + static_cast<unsigned int>(reference.prefix->size())};
+            tokens.emplace_back(SemanticToken{nameStart, prefixEnd, lsp::SemanticTokenTypes::Namespace, lsp::SemanticTokenModifiers::None});
+            nameStart = {prefixEnd.line, prefixEnd.column + 1};
+        }
+        tokens.emplace_back(SemanticToken{nameStart, reference.location.end, lsp::SemanticTokenTypes::Type, lsp::SemanticTokenModifiers::None});
+    }
+}
+
 size_t convertTokenType(const lsp::SemanticTokenTypes tokenType)
 {
     return static_cast<size_t>(tokenType);
@@ -414,6 +434,7 @@ std::optional<lsp::SemanticTokens> WorkspaceFolder::semanticTokens(
         return std::nullopt;
 
     auto tokens = getSemanticTokens(frontend, module, sourceModule);
+    addCommentTypeTokens(tokens, *module, *sourceModule, *textDocument);
     lsp::SemanticTokens result;
     result.data = packTokens(textDocument, tokens);
     return result;

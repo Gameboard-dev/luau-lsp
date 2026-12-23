@@ -59,6 +59,7 @@ target_sources(Luau.LanguageServer PRIVATE
         src/BrzArchive.cpp
         src/TextDocument.cpp
         src/Client.cpp
+        src/CommentTypes.cpp
         src/DocumentationParser.cpp
         src/LuauExt.cpp
         src/LuauFileUtils.cpp

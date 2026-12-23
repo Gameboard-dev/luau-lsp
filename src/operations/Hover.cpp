@@ -5,6 +5,7 @@
 #include "Luau/ToString.h"
 #include "Luau/VisitType.h"
 #include "LSP/LuauExt.hpp"
+#include "LSP/CommentTypes.hpp"
 #include "LSP/Utils.hpp"
 #include "LSP/DocumentationParser.hpp"
 
@@ -315,6 +316,55 @@ static std::optional<DocumentationLocation> getPropertyDocumentationLocation(con
     return std::nullopt;
 }
 
+static Luau::ToStringOptions createToStringOptions(const ClientConfiguration& config, const Luau::ScopePtr& scope)
+{
+    Luau::ToStringOptions opts;
+    opts.exhaustive = true;
+    opts.useLineBreaks = true;
+    opts.functionTypeArguments = true;
+    opts.hideNamedFunctionTypeParameters = false;
+    opts.hideTableKind = !config.hover.showTableKinds;
+    opts.hideTableAliasExpansions = true;
+    opts.declarationOrder = true;
+    opts.maxTypeLength = 16384;
+    opts.scope = scope;
+    return opts;
+}
+
+std::optional<lsp::Hover> WorkspaceFolder::hoverTypeInComment(const Luau::ModuleName& moduleName, const Luau::SourceModule& sourceModule,
+    const Luau::Module& module, const TextDocument& textDocument, const Luau::Position& position)
+{
+    auto reference = findCommentTypeReferenceAtPosition(sourceModule, textDocument, position);
+    if (!reference)
+        return std::nullopt;
+
+    auto resolved = resolveCommentTypeReference(module, *reference);
+    if (!resolved)
+        return std::nullopt;
+
+    auto type = Luau::follow(resolved->typeFun.type);
+    auto typeName = resolved->prefix ? *resolved->prefix + "." + reference->name : reference->name;
+    auto opts = createToStringOptions(client->getConfiguration(rootUri), resolved->scope);
+    auto contents = codeBlock("luau", "type " + toStringTypeFun(typeName, resolved->typeFun) + " = " + toStringOwnFields(type, opts));
+
+    std::string documentation;
+    if (type->documentationSymbol)
+        documentation = printDocumentationForSymbol(*type->documentationSymbol).value_or("");
+    if (documentation.empty())
+        documentation = getDocumentationForType(type).value_or("");
+    if (documentation.empty())
+    {
+        auto prefix = resolved->prefix ? std::make_optional(Luau::AstName(resolved->prefix->c_str())) : std::nullopt;
+        documentation =
+            getDocumentationForTypeReference(moduleName, resolved->scope, prefix, reference->name, /* forAutocomplete= */ false).value_or("");
+    }
+
+    if (!documentation.empty())
+        contents += kDocumentationBreaker + documentation;
+
+    return lsp::Hover{{lsp::MarkupKind::Markdown, contents}};
+}
+
 std::optional<lsp::Hover> WorkspaceFolder::hover(const lsp::HoverParams& params, const LSPCancellationToken& cancellationToken)
 {
     auto config = client->getConfiguration(rootUri);
@@ -339,7 +389,7 @@ std::optional<lsp::Hover> WorkspaceFolder::hover(const lsp::HoverParams& params,
         return std::nullopt;
 
     if (Luau::isWithinComment(*sourceModule, position))
-        return std::nullopt;
+        return module ? hoverTypeInComment(moduleName, *sourceModule, *module, *textDocument, position) : std::nullopt;
 
     if (auto hover = platform->handleHover(*textDocument, *sourceModule, position))
         return hover;
@@ -593,16 +643,7 @@ std::optional<lsp::Hover> WorkspaceFolder::hover(const lsp::HoverParams& params,
     if (!documentationSymbol)
         documentationSymbol = type.value()->documentationSymbol;
 
-    Luau::ToStringOptions opts;
-    opts.exhaustive = true;
-    opts.useLineBreaks = true;
-    opts.functionTypeArguments = true;
-    opts.hideNamedFunctionTypeParameters = false;
-    opts.hideTableKind = !config.hover.showTableKinds;
-    opts.hideTableAliasExpansions = true;
-    opts.declarationOrder = true;
-    opts.maxTypeLength = 16384;
-    opts.scope = scope;
+    auto opts = createToStringOptions(config, scope);
     // A declaration shows its own fields. Anything that only has the type shows its name.
     bool isDeclaration = typeAliasInformation || node->is<Luau::AstTypeTable>();
     std::string typeString = isDeclaration ? toStringOwnFields(*type, opts) : Luau::toString(*type, opts);

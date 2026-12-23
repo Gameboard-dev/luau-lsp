@@ -17,6 +17,7 @@ Launch Brickadia once so it writes `Brickadia.d.luau`, `BrickadiaContent.d.luau`
 - Scripts under `define/` check against `BrickadiaContent.d.luau`.
 - All other scripts check against `Brickadia.d.luau` plus registered content from the workspace, `.brz` dependencies, and `DefaultAssetRedirects.ini`.
 - `AssetId` strings have autocomplete, hover docs, go-to-definition, and validation.
+- Type names in backticks inside comments, such as `` `MyType` `` or `` `Module.MyType` ``, have hover docs, go-to-definition, and highlighting.
 
 ### Terrain
 

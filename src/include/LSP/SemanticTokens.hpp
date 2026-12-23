@@ -4,6 +4,8 @@
 #include "Luau/Frontend.h"
 #include "Protocol/SemanticTokens.hpp"
 
+class TextDocument;
+
 struct SemanticToken
 {
     Luau::Position start;
@@ -13,3 +15,7 @@ struct SemanticToken
 };
 
 std::vector<SemanticToken> getSemanticTokens(const Luau::Frontend& frontend, const Luau::ModulePtr& module, const Luau::SourceModule* sourceModule);
+
+/// Adds tokens for the types named in backticks inside comments
+void addCommentTypeTokens(
+    std::vector<SemanticToken>& tokens, const Luau::Module& module, const Luau::SourceModule& sourceModule, const TextDocument& textDocument);

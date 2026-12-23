@@ -197,6 +197,11 @@ public:
 
     std::optional<lsp::SignatureHelp> signatureHelp(const lsp::SignatureHelpParams& params, const LSPCancellationToken& cancellationToken);
 
+    std::optional<lsp::Hover> hoverTypeInComment(const Luau::ModuleName& moduleName, const Luau::SourceModule& sourceModule,
+        const Luau::Module& module, const TextDocument& textDocument, const Luau::Position& position);
+    std::optional<lsp::Location> findTypeReferenceLocation(
+        const TextDocument& textDocument, const Luau::ScopePtr& scope, const std::optional<std::string>& prefix, const std::string& name);
+
     lsp::DefinitionResult gotoDefinition(const lsp::DefinitionParams& params, const LSPCancellationToken& cancellationToken);
 
     std::optional<lsp::Location> gotoTypeDefinition(const lsp::TypeDefinitionParams& params, const LSPCancellationToken& cancellationToken);

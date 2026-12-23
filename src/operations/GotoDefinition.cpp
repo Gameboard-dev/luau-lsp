@@ -1,6 +1,7 @@
 #include "LSP/Workspace.hpp"
 
 #include "Luau/AstQuery.h"
+#include "LSP/CommentTypes.hpp"
 #include "LSP/LuauExt.hpp"
 
 #include <algorithm>
@@ -74,6 +75,38 @@ static std::vector<LocationInformation> findLocationsForExpr(const Luau::ModuleP
     return {};
 }
 
+std::optional<lsp::Location> WorkspaceFolder::findTypeReferenceLocation(
+    const TextDocument& textDocument, const Luau::ScopePtr& scope, const std::optional<std::string>& prefix, const std::string& name)
+{
+    if (!prefix)
+    {
+        auto location = lookupTypeLocation(*scope, name);
+        if (!location)
+            return std::nullopt;
+        return lsp::Location{
+            textDocument.uri(), lsp::Range{textDocument.convertPosition(location->begin), textDocument.convertPosition(location->end)}};
+    }
+
+    auto importedName = lookupImportedModule(*scope, *prefix);
+    if (!importedName)
+        return std::nullopt;
+
+    auto importedModule = getModule(*importedName, /* forAutocomplete: */ true);
+    if (!importedModule)
+        return std::nullopt;
+
+    const auto it = importedModule->exportedTypeBindings.find(name);
+    if (it == importedModule->exportedTypeBindings.end() || !it->second.definitionLocation)
+        return std::nullopt;
+
+    auto document = fileResolver.getOrCreateTextDocumentFromModuleName(*importedName);
+    if (!document)
+        return std::nullopt;
+
+    auto location = *it->second.definitionLocation;
+    return lsp::Location{document->uri(), lsp::Range{document->convertPosition(location.begin), document->convertPosition(location.end)}};
+}
+
 lsp::DefinitionResult WorkspaceFolder::gotoDefinition(const lsp::DefinitionParams& params, const LSPCancellationToken& cancellationToken)
 {
     lsp::DefinitionResult result{};
@@ -93,6 +126,15 @@ lsp::DefinitionResult WorkspaceFolder::gotoDefinition(const lsp::DefinitionParam
     auto module = getModule(moduleName, /* forAutocomplete: */ true);
     if (!sourceModule || !module)
         return result;
+
+    if (Luau::isWithinComment(*sourceModule, position))
+    {
+        if (auto reference = findCommentTypeReferenceAtPosition(*sourceModule, *textDocument, position))
+            if (auto resolved = resolveCommentTypeReference(*module, *reference))
+                if (auto location = findTypeReferenceLocation(*textDocument, resolved->scope, resolved->prefix, reference->name))
+                    result.emplace_back(*location);
+        return result;
+    }
 
     auto binding = Luau::findBindingAtPosition(*module, *sourceModule, position);
     if (binding)
@@ -151,42 +193,16 @@ lsp::DefinitionResult WorkspaceFolder::gotoDefinition(const lsp::DefinitionParam
     }
     else if (auto reference = node->as<Luau::AstTypeReference>())
     {
-        auto uri = params.textDocument.uri;
-        TextDocumentPtr referenceTextDocument(textDocument);
-        std::optional<Luau::Location> location = std::nullopt;
-
         auto scope = Luau::findScopeAtPosition(*module, position);
         if (!scope)
             return result;
 
-        if (reference->prefix)
-        {
-            if (auto importedName = lookupImportedModule(*scope, reference->prefix.value().value))
-            {
-                auto importedModule = getModule(*importedName, /* forAutocomplete: */ true);
-                if (!importedModule)
-                    return result;
-
-                const auto it = importedModule->exportedTypeBindings.find(reference->name.value);
-                if (it == importedModule->exportedTypeBindings.end() || !it->second.definitionLocation)
-                    return result;
-
-                referenceTextDocument = fileResolver.getOrCreateTextDocumentFromModuleName(*importedName);
-                location = *it->second.definitionLocation;
-            }
-            else
-                return result;
-        }
-        else
-        {
-            location = lookupTypeLocation(*scope, reference->name.value);
-        }
-
-        if (!referenceTextDocument || !location)
+        auto prefix = reference->prefix ? std::make_optional<std::string>(reference->prefix->value) : std::nullopt;
+        auto location = findTypeReferenceLocation(*textDocument, scope, prefix, reference->name.value);
+        if (!location)
             return result;
 
-        result.emplace_back(lsp::Location{referenceTextDocument->uri(),
-            lsp::Range{referenceTextDocument->convertPosition(location->begin), referenceTextDocument->convertPosition(location->end)}});
+        result.emplace_back(*location);
     }
 
     if (result.empty())
@@ -261,41 +277,12 @@ std::optional<lsp::Location> WorkspaceFolder::gotoTypeDefinition(
         // TODO: should we only handle references here? what if its an actual type
         if (auto reference = type->as<Luau::AstTypeReference>())
         {
-            TextDocumentPtr referenceTextDocument(textDocument);
-            std::optional<Luau::Location> location = std::nullopt;
-
             auto scope = Luau::findScopeAtPosition(*module, position);
             if (!scope)
                 return std::nullopt;
 
-            if (reference->prefix)
-            {
-                if (auto importedName = lookupImportedModule(*scope, reference->prefix.value().value))
-                {
-                    auto importedModule = getModule(*importedName, /* forAutocomplete: */ true);
-                    if (!importedModule)
-                        return std::nullopt;
-
-                    const auto it = importedModule->exportedTypeBindings.find(reference->name.value);
-                    if (it == importedModule->exportedTypeBindings.end() || !it->second.definitionLocation)
-                        return std::nullopt;
-
-                    referenceTextDocument = fileResolver.getOrCreateTextDocumentFromModuleName(*importedName);
-                    location = *it->second.definitionLocation;
-                }
-                else
-                    return std::nullopt;
-            }
-            else
-            {
-                location = lookupTypeLocation(*scope, reference->name.value);
-            }
-
-            if (!referenceTextDocument || !location)
-                return std::nullopt;
-
-            return lsp::Location{referenceTextDocument->uri(),
-                lsp::Range{referenceTextDocument->convertPosition(location->begin), referenceTextDocument->convertPosition(location->end)}};
+            auto prefix = reference->prefix ? std::make_optional<std::string>(reference->prefix->value) : std::nullopt;
+            return findTypeReferenceLocation(*textDocument, scope, prefix, reference->name.value);
         }
         return std::nullopt;
     };

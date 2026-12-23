@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Added
+
+- Type names written in single backticks inside comments, such as `` `Foo` `` or `` `Module.Foo` ``, now support hover, go to definition and semantic highlighting. A type exported by a required module can be named without its prefix if only one such type has that name
+
 ## [1.71.0] - 2026-12-13
 
 ### Added

@@ -723,4 +723,85 @@ TEST_CASE_FIXTURE(Fixture, "go_to_definition_on_original_local_function_definiti
     CHECK_EQ(result[0].range, lsp::Range{{1, 23}, {1, 36}});
 }
 
+TEST_CASE_FIXTURE(Fixture, "type_in_a_comment_goes_to_its_definition")
+{
+    auto [source, position] = sourceWithMarker(R"(
+        type Foo = { x: number }
+        -- Reads a `F|oo`
+    )");
+    auto document = newDocument("main.luau", source);
+
+    auto params = lsp::DefinitionParams{};
+    params.textDocument = lsp::TextDocumentIdentifier{document};
+    params.position = position;
+
+    auto result = workspace.gotoDefinition(params, nullptr);
+    REQUIRE_EQ(result.size(), 1);
+    CHECK_EQ(result[0].uri, document);
+    CHECK_EQ(result[0].range.start.line, 1);
+}
+
+TEST_CASE_FIXTURE(Fixture, "type_from_a_required_module_in_a_comment_goes_to_its_definition")
+{
+    auto required = newDocument("required.luau", R"(
+        --- Documentation of Foo
+        export type Foo = { x: number }
+        return {}
+    )");
+
+    auto [source, position] = sourceWithMarker(R"(
+        -- Uses `Required.F|oo`
+        local Required = require("./required.luau")
+    )");
+    auto document = newDocument("main.luau", source);
+
+    auto params = lsp::DefinitionParams{};
+    params.textDocument = lsp::TextDocumentIdentifier{document};
+    params.position = position;
+
+    auto result = workspace.gotoDefinition(params, nullptr);
+    REQUIRE_EQ(result.size(), 1);
+    CHECK_EQ(result[0].uri, required);
+    CHECK_EQ(result[0].range.start.line, 2);
+}
+
+TEST_CASE_FIXTURE(Fixture, "unprefixed_type_from_a_required_module_in_a_comment_goes_to_its_definition")
+{
+    auto required = newDocument("required.luau", R"(
+        --- Documentation of Foo
+        export type Foo = { x: number }
+        return {}
+    )");
+
+    auto [source, position] = sourceWithMarker(R"(
+        -- Uses `F|oo`
+        local Required = require("./required.luau")
+    )");
+    auto document = newDocument("main.luau", source);
+
+    auto params = lsp::DefinitionParams{};
+    params.textDocument = lsp::TextDocumentIdentifier{document};
+    params.position = position;
+
+    auto result = workspace.gotoDefinition(params, nullptr);
+    REQUIRE_EQ(result.size(), 1);
+    CHECK_EQ(result[0].uri, required);
+}
+
+TEST_CASE_FIXTURE(Fixture, "ordinary_words_in_a_comment_have_no_definition")
+{
+    auto [source, position] = sourceWithMarker(R"(
+        type Foo = { x: number }
+        -- Reads a F|oo
+    )");
+    auto document = newDocument("main.luau", source);
+
+    auto params = lsp::DefinitionParams{};
+    params.textDocument = lsp::TextDocumentIdentifier{document};
+    params.position = position;
+
+    auto result = workspace.gotoDefinition(params, nullptr);
+    CHECK(result.empty());
+}
+
 TEST_SUITE_END();
