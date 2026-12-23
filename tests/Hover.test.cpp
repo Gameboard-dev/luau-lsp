@@ -1642,4 +1642,125 @@ TEST_CASE_FIXTURE(Fixture, "hovering_code_in_a_comment_that_is_not_only_a_type_s
     CHECK_FALSE(result);
 }
 
+TEST_CASE_FIXTURE(Fixture, "hovering_a_variable_in_a_comment_shows_its_type")
+{
+    auto [source, marker] = sourceWithMarker(R"(
+        --- Documentation of PREFIX
+        local PREFIX: string = "a"
+
+        -- Starts with `PRE|FIX`
+        local x = 1
+    )");
+    auto uri = newDocument("main.luau", source);
+
+    lsp::HoverParams params;
+    params.textDocument = lsp::TextDocumentIdentifier{uri};
+    params.position = marker;
+
+    auto result = workspace.hover(params, nullptr);
+    REQUIRE(result);
+    CHECK_NE(result->contents.value.find("local PREFIX: string"), std::string::npos);
+    CHECK_NE(result->contents.value.find("Documentation of PREFIX"), std::string::npos);
+}
+
+TEST_CASE_FIXTURE(Fixture, "hovering_a_function_in_a_comment_shows_its_signature")
+{
+    auto [source, marker] = sourceWithMarker(R"(
+        -- See `r|un`
+        --- Documentation of run
+        local function run(x: number): string
+            return tostring(x)
+        end
+    )");
+    auto uri = newDocument("main.luau", source);
+
+    lsp::HoverParams params;
+    params.textDocument = lsp::TextDocumentIdentifier{uri};
+    params.position = marker;
+
+    auto result = workspace.hover(params, nullptr);
+    REQUIRE(result);
+    CHECK_NE(result->contents.value.find("function run(x: number): string"), std::string::npos);
+    CHECK_NE(result->contents.value.find("Documentation of run"), std::string::npos);
+}
+
+TEST_CASE_FIXTURE(Fixture, "hovering_a_member_of_a_required_module_in_a_comment_shows_it")
+{
+    newDocument("required.luau", R"(
+        local Required = {}
+        --- Documentation of run
+        function Required.run(x: number): string
+            return tostring(x)
+        end
+        return Required
+    )");
+
+    auto [source, marker] = sourceWithMarker(R"(
+        local Required = require("./required.luau")
+        -- See `Required.r|un`
+    )");
+    auto uri = newDocument("main.luau", source);
+
+    lsp::HoverParams params;
+    params.textDocument = lsp::TextDocumentIdentifier{uri};
+    params.position = marker;
+
+    auto result = workspace.hover(params, nullptr);
+    REQUIRE(result);
+    CHECK_NE(result->contents.value.find("function Required.run(x: number): string"), std::string::npos);
+    CHECK_NE(result->contents.value.find("Documentation of run"), std::string::npos);
+}
+
+TEST_CASE_FIXTURE(Fixture, "hovering_an_unknown_member_in_a_comment_shows_nothing")
+{
+    auto [source, marker] = sourceWithMarker(R"(
+        local Table = { x = 1 }
+        -- See `Table.miss|ing`
+    )");
+    auto uri = newDocument("main.luau", source);
+
+    lsp::HoverParams params;
+    params.textDocument = lsp::TextDocumentIdentifier{uri};
+    params.position = marker;
+
+    auto result = workspace.hover(params, nullptr);
+    CHECK_FALSE(result);
+}
+
+TEST_CASE_FIXTURE(Fixture, "hovering_a_variable_that_is_not_visible_from_the_comment_shows_nothing")
+{
+    auto [source, marker] = sourceWithMarker(R"(
+        local function run(hidden: number)
+        end
+        -- See `hid|den`
+    )");
+    auto uri = newDocument("main.luau", source);
+
+    lsp::HoverParams params;
+    params.textDocument = lsp::TextDocumentIdentifier{uri};
+    params.position = marker;
+
+    auto result = workspace.hover(params, nullptr);
+    CHECK_FALSE(result);
+}
+
+TEST_CASE_FIXTURE(Fixture, "types_in_a_comment_take_priority_over_variables")
+{
+    auto [source, marker] = sourceWithMarker(R"(
+        type Foo = { x: number }
+        local Foo = 1
+        -- See `F|oo`
+    )");
+    auto uri = newDocument("main.luau", source);
+
+    lsp::HoverParams params;
+    params.textDocument = lsp::TextDocumentIdentifier{uri};
+    params.position = marker;
+
+    auto result = workspace.hover(params, nullptr);
+    REQUIRE(result);
+    CHECK_NE(result->contents.value.find("type Foo = {"), std::string::npos);
+}
+
+
 TEST_SUITE_END();

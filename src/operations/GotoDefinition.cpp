@@ -1,7 +1,7 @@
 #include "LSP/Workspace.hpp"
 
 #include "Luau/AstQuery.h"
-#include "LSP/CommentTypes.hpp"
+#include "LSP/CommentReferences.hpp"
 #include "LSP/LuauExt.hpp"
 
 #include <algorithm>
@@ -24,15 +24,10 @@ static std::optional<LocationInformation> findLocationForSymbol(
     return LocationInformation{Luau::getDefinitionModuleName(*ty), getLocation(*ty), *ty};
 }
 
-static std::vector<LocationInformation> findLocationsForIndex(const Luau::ModulePtr& module, const Luau::AstExpr* base, const Luau::Name& name)
+static std::vector<LocationInformation> findLocationsForProperties(const std::vector<PropLookup>& properties)
 {
-    auto baseTy = module->astTypes.find(base);
-    if (!baseTy)
-        return {};
-    auto baseTyFollowed = Luau::follow(*baseTy);
-
     std::vector<LocationInformation> results;
-    for (const auto& [realBaseTy, prop] : lookupProp(baseTyFollowed, name))
+    for (const auto& [realBaseTy, prop] : properties)
     {
         auto location = prop.location ? prop.location : prop.typeLocation;
         if (!prop.readTy)
@@ -50,6 +45,14 @@ static std::vector<LocationInformation> findLocationsForIndex(const Luau::Module
     }
 
     return results;
+}
+
+static std::vector<LocationInformation> findLocationsForIndex(const Luau::ModulePtr& module, const Luau::AstExpr* base, const Luau::Name& name)
+{
+    auto baseTy = module->astTypes.find(base);
+    if (!baseTy)
+        return {};
+    return findLocationsForProperties(lookupProp(Luau::follow(*baseTy), name));
 }
 
 static std::vector<LocationInformation> findLocationsForExpr(const Luau::ModulePtr& module, const Luau::AstExpr* expr, const Luau::Position& position)
@@ -127,48 +130,33 @@ lsp::DefinitionResult WorkspaceFolder::gotoDefinition(const lsp::DefinitionParam
     if (!sourceModule || !module)
         return result;
 
-    if (Luau::isWithinComment(*sourceModule, position))
-    {
-        if (auto reference = findCommentTypeReferenceAtPosition(*sourceModule, *textDocument, position))
-            if (auto resolved = resolveCommentTypeReference(*module, *reference))
-                if (auto location = findTypeReferenceLocation(*textDocument, resolved->scope, resolved->prefix, reference->name))
-                    result.emplace_back(*location);
-        return result;
-    }
-
-    auto binding = Luau::findBindingAtPosition(*module, *sourceModule, position);
-    if (binding)
+    auto addBinding = [&](const Luau::Binding& binding)
     {
         // If it points to a global definition (i.e. at pos 0,0), return nothing
-        if (binding->location.begin == Luau::Position{0, 0} && binding->location.end == Luau::Position{0, 0})
-            return result;
+        if (binding.location.begin == Luau::Position{0, 0} && binding.location.end == Luau::Position{0, 0})
+            return;
 
         // Follow through the binding reference if it is a function type
         // This is particularly useful for `local X = require(...)` where `X` is a function - we want the actual function definition
         // TODO: Can we get further references for other types?
-        auto ftv = Luau::get<Luau::FunctionType>(Luau::follow(binding->typeId));
+        auto ftv = Luau::get<Luau::FunctionType>(Luau::follow(binding.typeId));
         if (ftv && ftv->definition && ftv->definition->definitionModuleName)
         {
             if (auto document = fileResolver.getOrCreateTextDocumentFromModuleName(ftv->definition->definitionModuleName.value()))
             {
                 result.emplace_back(lsp::Location{document->uri(), lsp::Range{document->convertPosition(ftv->definition->originalNameLocation.begin),
                                                                        document->convertPosition(ftv->definition->originalNameLocation.end)}});
-                return result;
+                return;
             }
         }
 
         result.emplace_back(lsp::Location{params.textDocument.uri,
-            lsp::Range{textDocument->convertPosition(binding->location.begin), textDocument->convertPosition(binding->location.end)}});
-        return result;
-    }
+            lsp::Range{textDocument->convertPosition(binding.location.begin), textDocument->convertPosition(binding.location.end)}});
+    };
 
-    auto node = findNodeOrTypeAtPosition(*sourceModule, position);
-    if (!node)
-        return result;
-
-    if (auto expr = node->asExpr())
+    auto addLocations = [&](const std::vector<LocationInformation>& locations)
     {
-        for (const auto& [definitionModuleName, location, _] : findLocationsForExpr(module, expr, position))
+        for (const auto& [definitionModuleName, location, _] : locations)
         {
             if (location)
             {
@@ -190,6 +178,42 @@ lsp::DefinitionResult WorkspaceFolder::gotoDefinition(const lsp::DefinitionParam
                 }
             }
         }
+    };
+
+    if (Luau::isWithinComment(*sourceModule, position))
+    {
+        auto reference = findCommentReferenceAtPosition(*sourceModule, *textDocument, position);
+        if (!reference)
+            return result;
+
+        if (auto type = resolveCommentType(*module, *reference))
+        {
+            if (auto location = findTypeReferenceLocation(*textDocument, type->scope, type->prefix, reference->name))
+                result.emplace_back(*location);
+        }
+        else if (auto value = resolveCommentValue(*module, *reference))
+        {
+            if (value->properties.empty())
+                addBinding(value->binding);
+            else
+                addLocations(findLocationsForProperties(value->properties));
+        }
+        return result;
+    }
+
+    if (auto binding = Luau::findBindingAtPosition(*module, *sourceModule, position))
+    {
+        addBinding(*binding);
+        return result;
+    }
+
+    auto node = findNodeOrTypeAtPosition(*sourceModule, position);
+    if (!node)
+        return result;
+
+    if (auto expr = node->asExpr())
+    {
+        addLocations(findLocationsForExpr(module, expr, position));
     }
     else if (auto reference = node->as<Luau::AstTypeReference>())
     {

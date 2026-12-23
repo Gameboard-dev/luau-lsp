@@ -804,4 +804,50 @@ TEST_CASE_FIXTURE(Fixture, "ordinary_words_in_a_comment_have_no_definition")
     CHECK(result.empty());
 }
 
+TEST_CASE_FIXTURE(Fixture, "variable_in_a_comment_goes_to_its_definition")
+{
+    auto [source, position] = sourceWithMarker(R"(
+        local PREFIX = "a"
+        -- Starts with `PRE|FIX`
+    )");
+    auto document = newDocument("main.luau", source);
+
+    auto params = lsp::DefinitionParams{};
+    params.textDocument = lsp::TextDocumentIdentifier{document};
+    params.position = position;
+
+    auto result = workspace.gotoDefinition(params, nullptr);
+    REQUIRE_EQ(result.size(), 1);
+    CHECK_EQ(result[0].uri, document);
+    CHECK_EQ(result[0].range.start.line, 1);
+}
+
+TEST_CASE_FIXTURE(Fixture, "member_of_a_required_module_in_a_comment_goes_to_its_definition")
+{
+    auto required = newDocument("required.luau", R"(
+        local Required = {}
+        --- Documentation of run
+        function Required.run(x: number): string
+            return tostring(x)
+        end
+        return Required
+    )");
+
+    auto [source, position] = sourceWithMarker(R"(
+        local Required = require("./required.luau")
+        -- See `Required.r|un`
+    )");
+    auto document = newDocument("main.luau", source);
+
+    auto params = lsp::DefinitionParams{};
+    params.textDocument = lsp::TextDocumentIdentifier{document};
+    params.position = position;
+
+    auto result = workspace.gotoDefinition(params, nullptr);
+    REQUIRE_EQ(result.size(), 1);
+    CHECK_EQ(result[0].uri, required);
+    CHECK_EQ(result[0].range.start.line, 3);
+}
+
+
 TEST_SUITE_END();

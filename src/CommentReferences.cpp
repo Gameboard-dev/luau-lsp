@@ -1,4 +1,4 @@
-#include "LSP/CommentTypes.hpp"
+#include "LSP/CommentReferences.hpp"
 
 #include <algorithm>
 #include <string_view>
@@ -21,7 +21,7 @@ static bool isIdentifier(std::string_view text)
                });
 }
 
-static void findReferencesInLine(std::string_view line, unsigned int lineNumber, size_t begin, size_t end, std::vector<CommentTypeReference>& result)
+static void findReferencesInLine(std::string_view line, unsigned int lineNumber, size_t begin, size_t end, std::vector<CommentReference>& result)
 {
     size_t position = begin;
     while ((position = line.find('`', position)) < end)
@@ -57,7 +57,7 @@ static void findReferencesInLine(std::string_view line, unsigned int lineNumber,
 
             if (isIdentifier(name) && (dot == std::string_view::npos || isIdentifier(prefix)))
             {
-                result.emplace_back(CommentTypeReference{
+                result.emplace_back(CommentReference{
                     dot == std::string_view::npos ? std::nullopt : std::make_optional(std::string(prefix)),
                     std::string(name),
                     Luau::Location{Luau::Position{lineNumber, static_cast<unsigned int>(contentBegin)},
@@ -71,7 +71,7 @@ static void findReferencesInLine(std::string_view line, unsigned int lineNumber,
 }
 
 static void findReferencesInComment(
-    const Luau::Location& comment, std::string_view text, const std::vector<size_t>& lineOffsets, std::vector<CommentTypeReference>& result)
+    const Luau::Location& comment, std::string_view text, const std::vector<size_t>& lineOffsets, std::vector<CommentReference>& result)
 {
     for (unsigned int lineNumber = comment.begin.line; lineNumber <= comment.end.line && lineNumber < lineOffsets.size(); ++lineNumber)
     {
@@ -84,9 +84,9 @@ static void findReferencesInComment(
     }
 }
 
-std::vector<CommentTypeReference> findCommentTypeReferences(const Luau::SourceModule& sourceModule, const TextDocument& textDocument)
+std::vector<CommentReference> findCommentReferences(const Luau::SourceModule& sourceModule, const TextDocument& textDocument)
 {
-    std::vector<CommentTypeReference> result;
+    std::vector<CommentReference> result;
     if (sourceModule.commentLocations.empty())
         return result;
 
@@ -97,16 +97,16 @@ std::vector<CommentTypeReference> findCommentTypeReferences(const Luau::SourceMo
     return result;
 }
 
-std::optional<CommentTypeReference> findCommentTypeReferenceAtPosition(
+std::optional<CommentReference> findCommentReferenceAtPosition(
     const Luau::SourceModule& sourceModule, const TextDocument& textDocument, const Luau::Position& position)
 {
-    for (auto& reference : findCommentTypeReferences(sourceModule, textDocument))
+    for (auto& reference : findCommentReferences(sourceModule, textDocument))
         if (reference.location.containsClosed(position))
             return reference;
     return std::nullopt;
 }
 
-std::optional<ResolvedCommentType> resolveCommentTypeReference(const Luau::Module& module, const CommentTypeReference& reference)
+std::optional<ResolvedCommentType> resolveCommentType(const Luau::Module& module, const CommentReference& reference)
 {
     auto scope = Luau::findScopeAtPosition(module, reference.location.begin);
     if (!scope)
@@ -139,4 +139,31 @@ std::optional<ResolvedCommentType> resolveCommentTypeReference(const Luau::Modul
         }
     }
     return match;
+}
+
+Luau::TypeId ResolvedCommentValue::type() const
+{
+    return Luau::follow(properties.empty() ? binding.typeId : *properties[0].property.readTy);
+}
+
+std::optional<ResolvedCommentValue> resolveCommentValue(const Luau::Module& module, const CommentReference& reference)
+{
+    auto scope = Luau::findScopeAtPosition(module, reference.location.begin);
+    if (!scope)
+        return std::nullopt;
+
+    auto binding = scope->linearSearchForBindingPair(reference.prefix.value_or(reference.name), /* traverseScopeChain= */ true);
+    if (!binding)
+        return std::nullopt;
+
+    ResolvedCommentValue result{scope, binding->first, binding->second, {}};
+    if (reference.prefix)
+    {
+        for (const auto& lookup : lookupProp(Luau::follow(result.binding.typeId), reference.name))
+            if (lookup.property.readTy)
+                result.properties.push_back(lookup);
+        if (result.properties.empty())
+            return std::nullopt;
+    }
+    return result;
 }

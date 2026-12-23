@@ -29,6 +29,10 @@ struct Reference
     }
 };
 
+struct CommentReference;
+struct ResolvedCommentType;
+struct ResolvedCommentValue;
+
 class WorkspaceFolder
 {
 public:
@@ -197,8 +201,11 @@ public:
 
     std::optional<lsp::SignatureHelp> signatureHelp(const lsp::SignatureHelpParams& params, const LSPCancellationToken& cancellationToken);
 
-    std::optional<lsp::Hover> hoverTypeInComment(const Luau::ModuleName& moduleName, const Luau::SourceModule& sourceModule,
-        const Luau::Module& module, const TextDocument& textDocument, const Luau::Position& position);
+    std::optional<lsp::Hover> hoverInComment(const Luau::ModuleName& moduleName, const Luau::SourceModule& sourceModule,
+        const Luau::ModulePtr& module, const TextDocument& textDocument, const Luau::Position& position);
+    std::string hoverTypeInComment(const Luau::ModuleName& moduleName, const CommentReference& reference, const ResolvedCommentType& resolved);
+    std::string hoverValueInComment(const Luau::ModuleName& moduleName, const Luau::ModulePtr& module, const CommentReference& reference,
+        const ResolvedCommentValue& resolved);
     std::optional<lsp::Location> findTypeReferenceLocation(
         const TextDocument& textDocument, const Luau::ScopePtr& scope, const std::optional<std::string>& prefix, const std::string& name);
 

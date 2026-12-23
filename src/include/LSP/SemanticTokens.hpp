@@ -16,6 +16,6 @@ struct SemanticToken
 
 std::vector<SemanticToken> getSemanticTokens(const Luau::Frontend& frontend, const Luau::ModulePtr& module, const Luau::SourceModule* sourceModule);
 
-/// Adds tokens for the types named in backticks inside comments
-void addCommentTypeTokens(
+/// Adds tokens for the types and variables named in backticks inside comments
+void addCommentTokens(
     std::vector<SemanticToken>& tokens, const Luau::Module& module, const Luau::SourceModule& sourceModule, const TextDocument& textDocument);
