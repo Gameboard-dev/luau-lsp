@@ -19,6 +19,8 @@ Launch Brickadia once so it writes `Brickadia.d.luau`, `BrickadiaContent.d.luau`
 - `AssetId` strings have autocomplete, hover docs, go-to-definition, and validation.
 - Names of types, variables and functions in backticks inside comments, such as `` `MyType` `` or `` `Module.member` ``, have hover docs, go-to-definition, and highlighting.
 
+[definitions/Brickadia.d.luau](definitions/Brickadia.d.luau) is a copy of the file that Brickadia EA4 (CL18384) writes, with clearer comments. To use it, set `brickadia-luau.types.definitionFiles` to `{ "@brickadia": "<path to the file>" }`. It doesn't update with the game.
+
 ### Terrain
 
 Open an exported terrain script folder. The language server picks up `Terrain.d.luau` and `BrickadiaDocs.json` automatically.
