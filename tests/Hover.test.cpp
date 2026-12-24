@@ -1444,7 +1444,7 @@ TEST_CASE_FIXTURE(Fixture, "hover_renders_function_documentation_params_and_retu
     CHECK(result->contents.value.find("s: string") != std::string::npos);
     CHECK(result->contents.value.find("Finds a pattern in a string.") != std::string::npos);
     CHECK(result->contents.value.find("**Parameters**") != std::string::npos);
-    CHECK(result->contents.value.find("- `s` The string.") != std::string::npos);
+    CHECK(result->contents.value.find("| `s` | The string. |") != std::string::npos);
     CHECK(result->contents.value.find("**Returns**") != std::string::npos);
     CHECK(result->contents.value.find("- The start of the match.") != std::string::npos);
 }

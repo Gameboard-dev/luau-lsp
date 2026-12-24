@@ -10,6 +10,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - Names of types, variables and functions written in single backticks inside comments, such as `` `Foo` `` or `` `Module.Foo` ``, now support hover, go to definition and semantic highlighting. A type exported by a required module can be named without its prefix if only one such type has that name
 
+### Changed
+
+- Documentation now lists parameters in a table. In a comment, the name and description can be separated by a pipe: `@param name | description`
+
+### Fixed
+
+- A `@param`, `@return`, `@error` or `@field` that continues on the next line no longer has the rest shown in the description. A blank line ends the tag
+
 ## [1.71.0] - 2026-12-13
 
 ### Added

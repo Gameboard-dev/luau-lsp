@@ -133,6 +133,25 @@ static bool isSafeLearnMoreLink(std::string_view url)
     return true;
 }
 
+static constexpr const char* kParameterTableHeader = "\n| Name | Description |\n| --- | --- |";
+
+/// Prints one row of the parameter table. A row must stay on one line, and `|` would start a new cell
+static std::string parameterTableRow(const std::string& name, const std::string& description)
+{
+    std::string cell;
+    for (char c : description)
+    {
+        if (c == '|')
+            cell += "\\|";
+        else if (c == '\n')
+            cell += ' ';
+        else if (c != '\r')
+            cell += c;
+    }
+    trim(cell);
+    return "\n| " + (name.empty() ? "" : inlineCode(name)) + " | " + cell + " |";
+}
+
 static std::optional<std::string> printDocumentationImpl(const Luau::DocumentationDatabase& database, const Luau::DocumentationSymbol& symbol,
     bool includeParamsAndReturns, std::unordered_set<Luau::DocumentationSymbol>& visited, int depth);
 
@@ -194,15 +213,13 @@ static std::optional<std::string> printDocumentationImpl(const Luau::Documentati
                     if (!result.empty())
                         result += "\n\n";
                     result += "**Parameters**\n";
+                    result += kParameterTableHeader;
                     for (const auto& param : func->parameters)
                     {
                         auto paramDoc = resolveDocumentationTextImpl(database, param.documentation, visited, depth + 1);
                         if (paramDoc.empty())
                             continue;
-                        if (!param.name.empty())
-                            result += "\n- " + inlineCode(param.name) + " " + paramDoc;
-                        else
-                            result += "\n- " + paramDoc;
+                        result += parameterTableRow(param.name, paramDoc);
                     }
                 }
 
@@ -325,16 +342,26 @@ std::string printMoonwaveDocumentation(const std::vector<std::string>& comments)
     std::vector<std::string> returns{};
     std::vector<std::string> throws{};
 
+    // The tag that the following lines belong to, until a blank line or another tag
+    std::string* continuedTag = nullptr;
+
     for (auto& comment : comments)
     {
+        if (continuedTag && !Luau::startsWith(comment, "@") && comment.find_first_not_of(" \t\r\n") != std::string::npos)
+        {
+            *continuedTag += " " + comment;
+            continue;
+        }
+        continuedTag = nullptr;
+
         if (Luau::startsWith(comment, "@param "))
-            params.emplace_back(comment);
+            continuedTag = &params.emplace_back(comment);
         else if (Luau::startsWith(comment, "@return "))
-            returns.emplace_back(comment);
+            continuedTag = &returns.emplace_back(comment);
         else if (Luau::startsWith(comment, "@error "))
-            throws.emplace_back(comment);
+            continuedTag = &throws.emplace_back(comment);
         else if (Luau::startsWith(comment, "@field "))
-            fields.emplace_back(comment);
+            continuedTag = &fields.emplace_back(comment);
         else if (comment == "@private")
             result += "**Private**\n";
         else if (comment == "@yields")
@@ -404,22 +431,19 @@ std::string printMoonwaveDocumentation(const std::vector<std::string>& comments)
     if (!params.empty())
     {
         result += "\n\n**Parameters**\n";
+        result += kParameterTableHeader;
         for (auto& param : params)
         {
             auto paramText = param.substr(7);
+            auto space = paramText.find(' ');
+            auto description = space == std::string::npos ? "" : paramText.substr(space);
+            trim(description);
 
-            // Parse name
-            auto paramName = paramText;
-            if (auto space = paramText.find(' '); space != std::string::npos)
-            {
-                paramName = paramText.substr(0, space);
-                paramText = paramText.substr(space);
-            }
+            // The name and description can be separated by a pipe: `@param name | description`
+            if (Luau::startsWith(description, "|"))
+                description.erase(0, 1);
 
-            if (paramText == paramName)
-                result += "\n- `" + paramName + "`";
-            else
-                result += "\n- `" + paramName + "`" + paramText;
+            result += parameterTableRow(paramText.substr(0, space), description);
         }
     }
 

@@ -416,9 +416,29 @@ TEST_CASE_FIXTURE(Fixture, "print_moonwave_documentation")
 
     CHECK_EQ(documentation, "Adds 5 to the input number\n"
                             "\n\n**Parameters**\n"
-                            "\n- `x` number -- Input number"
+                            "\n| Name | Description |\n| --- | --- |"
+                            "\n| `x` | number -- Input number |"
                             "\n\n**Returns**\n"
                             "\n- number");
+}
+
+TEST_CASE("print_moonwave_documentation_with_tags_over_several_lines")
+{
+    auto documentation = printMoonwaveDocumentation({"Adds numbers", "\n", "@param x a number | nil", "that is optional", "@param y",
+        "@param z    | after a pipe",
+        "@return the sum", "of both", "\n", "More details"});
+
+    CHECK_EQ(documentation, "Adds numbers\n"
+                            "\n\n"
+                            "\n\n"
+                            "More details\n"
+                            "\n\n**Parameters**\n"
+                            "\n| Name | Description |\n| --- | --- |"
+                            "\n| `x` | a number \\| nil that is optional |"
+                            "\n| `y` |  |"
+                            "\n| `z` | after a pipe |"
+                            "\n\n**Returns**\n"
+                            "\n- the sum of both");
 }
 
 TEST_CASE_FIXTURE(Fixture, "print_throws_info")
@@ -447,7 +467,8 @@ TEST_CASE_FIXTURE(Fixture, "print_throws_info")
 
     CHECK_EQ(documentation, "Adds 5 to the input number\n"
                             "\n\n**Parameters**\n"
-                            "\n- `x` number -- Input number"
+                            "\n| Name | Description |\n| --- | --- |"
+                            "\n| `x` | number -- Input number |"
                             "\n\n**Returns**\n"
                             "\n- number"
                             "\n\n**Throws**\n"
@@ -480,7 +501,8 @@ TEST_CASE_FIXTURE(Fixture, "ignored_tags")
 
     CHECK_EQ(documentation, "Adds 5 to the input number\n"
                             "\n\n**Parameters**\n"
-                            "\n- `x` number -- Testing");
+                            "\n| Name | Description |\n| --- | --- |"
+                            "\n| `x` | number -- Testing |");
 }
 
 TEST_CASE_FIXTURE(Fixture, "singleline_comments_preserve_newlines")
