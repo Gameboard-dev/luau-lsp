@@ -306,7 +306,9 @@ static std::string toStringNamedType(const std::string& typeName, const Luau::Ty
         auto parent = externType->parent ? Luau::get<Luau::ExternType>(Luau::follow(*externType->parent)) : nullptr;
         return "type " + typeName + (parent && parent->parent ? " extends " + parent->name : "");
     }
-    return "type " + toStringTypeFun(typeName, typeFun) + " = " + toStringOwnFields(type, opts);
+    // A built-in type, such as `string`, has nothing else to show
+    auto definition = toStringOwnFields(type, opts);
+    return "type " + toStringTypeFun(typeName, typeFun) + (definition == typeName ? "" : " = " + definition);
 }
 
 struct DocumentationLocation
@@ -502,6 +504,8 @@ std::optional<lsp::Hover> WorkspaceFolder::computeHover(const lsp::HoverParams& 
     if (!config.hover.enabled)
         return std::nullopt;
 
+    if (params.textDocument.uri == getStandardLibraryUri())
+        return hoverStandardLibrary(params);
     if (findDefinitionsFile(params.textDocument.uri))
         return hoverDefinitionsFile(params);
 

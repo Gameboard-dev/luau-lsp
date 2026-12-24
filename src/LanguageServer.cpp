@@ -93,6 +93,10 @@ WorkspaceFolderPtr LanguageServer::findWorkspaceForLookup(const lsp::DocumentUri
     if (!endsWith(file.filename(), ".d.luau") || own->findDefinitionsFile(file))
         return own;
 
+    // Any project can describe the standard library, which isn't inside one
+    if (file == getStandardLibraryUri() && !workspaceFolders.empty())
+        return findWorkspace(workspaceFolders.front()->rootUri);
+
     for (auto& workspace : workspaceFolders)
         if (findWorkspace(workspace->rootUri)->findDefinitionsFile(file))
             return workspace;

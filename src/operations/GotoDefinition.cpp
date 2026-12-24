@@ -215,6 +215,8 @@ std::vector<lsp::Location> WorkspaceFolder::findTypeReferenceLocations(
 
 lsp::DefinitionResult WorkspaceFolder::gotoDefinition(const lsp::DefinitionParams& params, const LSPCancellationToken& cancellationToken)
 {
+    if (params.textDocument.uri == getStandardLibraryUri())
+        return gotoDefinitionInStandardLibrary(params);
     if (findDefinitionsFile(params.textDocument.uri))
         return gotoDefinitionInDefinitionsFile(params);
 

@@ -124,7 +124,7 @@ struct FindDefinitionsName : public Luau::AstVisitor
 };
 } // namespace
 
-static std::string getWordAtPosition(const TextDocument& document, const Luau::Position& position)
+std::string getWordAtPosition(const TextDocument& document, const Luau::Position& position)
 {
     auto isPartOfWord = [](char c)
     {

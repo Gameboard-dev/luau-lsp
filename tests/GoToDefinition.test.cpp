@@ -1,3 +1,6 @@
+#include <filesystem>
+#include <fstream>
+
 #include "doctest.h"
 #include "Fixture.h"
 #include "LuauFileUtils.hpp"
@@ -873,6 +876,68 @@ TEST_CASE_FIXTURE(Fixture, "go_to_definition_of_a_standard_library_function_erro
     CAPTURE(line);
     CHECK_EQ(line.find("declare function error<T>(message: T, level: number?): never"), 0);
     CHECK_EQ(line.substr(result[0].range.start.character, result[0].range.end.character - result[0].range.start.character), "error");
+}
+
+TEST_CASE_FIXTURE(Fixture, "names_inside_the_standard_library_file_can_be_looked_up")
+{
+    auto uri = newDocument("main.luau", "local x = math.floor(1.5)");
+    auto opened = workspace.gotoDefinition(lsp::DefinitionParams{lsp::TextDocumentIdentifier{uri}, lsp::Position{0, 16}}, nullptr);
+    REQUIRE_EQ(opened.size(), 1);
+    auto text = Luau::FileUtils::readFile(getStandardLibraryUri().fsPath());
+    REQUIRE(text);
+    std::vector<std::string> lines;
+    for (auto line : Luau::split(*text, '\n'))
+        lines.emplace_back(line);
+
+    // Looks up the first `name` in the first line that starts with `start`
+    auto check = [&](const std::string& start, const std::string& name, const std::string& declaration, const std::string& description)
+    {
+        CAPTURE(start);
+        CAPTURE(name);
+        auto line = std::find_if(lines.begin(), lines.end(),
+            [&](const auto& candidate)
+            {
+                return candidate.rfind(start, 0) == 0;
+            });
+        REQUIRE(line != lines.end());
+        lsp::TextDocumentIdentifier document{getStandardLibraryUri()};
+        lsp::Position position{static_cast<size_t>(line - lines.begin()), line->find(name) + 1};
+
+        auto hover = workspace.hover(lsp::HoverParams{document, position}, nullptr);
+        REQUIRE(hover);
+        CHECK_EQ(hover->contents.value.find("```luau\n" + declaration), 0);
+        CHECK(hover->contents.value.find(description) != std::string::npos);
+
+        auto definition = workspace.gotoDefinition(lsp::DefinitionParams{document, position}, nullptr);
+        REQUIRE_EQ(definition.size(), 1);
+        CHECK(lines.at(definition[0].range.start.line).find(declaration) != std::string::npos);
+    };
+    check("type string", "string", "type string", "Text, or any other");
+    check("\tfloor: ", "floor", "floor: ", "");
+    check("\tfloor: ", "number", "type number", "64-bit floating-point");
+    check("declare math", "math", "declare math", "");
+    check("--- A 64-bit floating-point number", "math", "declare math", "");
+
+    // The file may have been written by a project with other documentation
+    for (size_t i = 0; i < 5; ++i)
+        lines.insert(lines.begin(), "-- Another line");
+    std::string shifted;
+    for (const auto& line : lines)
+        shifted += line + "\n";
+    std::ofstream(std::filesystem::u8path(getStandardLibraryUri().fsPath()), std::ios::binary) << shifted;
+    lsp::Position floor{static_cast<size_t>(std::find_if(lines.begin(), lines.end(),
+                                                [](const auto& line)
+                                                {
+                                                    return line.rfind("\tfloor: ", 0) == 0;
+                                                }) -
+                                            lines.begin()),
+        2};
+    auto hover = workspace.hover(lsp::HoverParams{lsp::TextDocumentIdentifier{getStandardLibraryUri()}, floor}, nullptr);
+    REQUIRE(hover);
+    CHECK_EQ(hover->contents.value.find("```luau\nfloor: "), 0);
+
+    lsp::Position prose{static_cast<size_t>(std::find(lines.begin(), lines.end(), "type string") - lines.begin() - 1), 5};
+    CHECK_FALSE(workspace.hover(lsp::HoverParams{lsp::TextDocumentIdentifier{getStandardLibraryUri()}, prose}, nullptr));
 }
 
 TEST_CASE_FIXTURE(Fixture, "go_to_definition_of_a_standard_library_member_floor")

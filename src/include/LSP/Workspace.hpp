@@ -36,6 +36,7 @@ struct ResolvedCommentValue;
 
 /// Where the declarations of the standard library are written
 const Uri& getStandardLibraryUri();
+std::string getWordAtPosition(const TextDocument& document, const Luau::Position& position);
 
 /// Starts the symbols of types that are built into Luau, such as `string`, in that file
 const std::string kBuiltinTypeSymbol = "@luau/type/";
@@ -250,6 +251,9 @@ public:
     /// Finds where a definitions file declares a type or a global that the given module can use.
     std::vector<lsp::Location> findDeclaredLocations(const TextDocument& textDocument, const std::string& name, bool isType);
     /// Finds a part of Luau's standard library in a file of declarations that is written for this, as Luau itself has none.
+    void loadStandardLibrary();
+    std::optional<lsp::Hover> hoverStandardLibrary(const lsp::HoverParams& params);
+    lsp::DefinitionResult gotoDefinitionInStandardLibrary(const lsp::DefinitionParams& params);
     std::vector<lsp::Location> gotoStandardLibrary(const std::optional<Luau::DocumentationSymbol>& documentationSymbol);
     /// Converts a location in a module, which may be a definitions file.
     std::vector<lsp::Location> resolveModuleLocation(
