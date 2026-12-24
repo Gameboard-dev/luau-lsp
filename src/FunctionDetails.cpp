@@ -11,6 +11,19 @@
 #include "LSP/LuauExt.hpp"
 #include "LSP/Workspace.hpp"
 
+/// Keeps characters in a message from being read as Markdown
+static std::string escapeMarkdown(std::string_view text)
+{
+    std::string result;
+    for (char c : text)
+    {
+        if (std::string_view("\\`*_[]<>~&").find(c) != std::string_view::npos)
+            result += '\\';
+        result += c;
+    }
+    return result;
+}
+
 static bool isLiteral(Luau::AstExpr* expr)
 {
     return expr->is<Luau::AstExprConstantString>() || expr->is<Luau::AstExprConstantNumber>() || expr->is<Luau::AstExprConstantBool>();
@@ -279,7 +292,7 @@ struct RaisedErrorFinder
         }
 
         if (auto string = message->as<Luau::AstExprConstantString>())
-            return Error{{"", std::string(string->value.data, string->value.size)}, std::nullopt};
+            return Error{{"", escapeMarkdown({string->value.data, string->value.size})}, std::nullopt};
 
         if (auto local = message->as<Luau::AstExprLocal>())
         {
@@ -307,7 +320,7 @@ struct RaisedErrorFinder
         }
 
         // Only known when the function runs, so show how it is made
-        return Error{{"", workspace.getSourceText(sourceModule.name, whole->location)}, std::nullopt};
+        return Error{{"", "`" + workspace.getSourceText(sourceModule.name, whole->location) + "`"}, std::nullopt};
     }
 
     /// The comment above a constant explains the error better than its message does
@@ -321,7 +334,7 @@ struct RaisedErrorFinder
         auto sourceModule = workspace.frontend.getSourceModule(moduleName);
         auto value = sourceModule && sourceModule->root ? findConstantValue(sourceModule->root, location) : nullptr;
         if (auto string = value ? value->as<Luau::AstExprConstantString>() : nullptr)
-            return std::string(string->value.data, string->value.size);
+            return escapeMarkdown({string->value.data, string->value.size});
         return "";
     }
 };

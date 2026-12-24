@@ -248,10 +248,7 @@ TEST_CASE_FIXTURE(Fixture, "signature_help_on_callable_preserves_explicit_metame
     hoverParams.position = lsp::Position{marker.line + 2, 4};
     auto hoverBefore = workspace.hover(hoverParams, nullptr);
     REQUIRE(hoverBefore);
-    CHECK_EQ(hoverBefore->contents.value, codeBlock("luau", "function mt:__call(value: string): ()") + kDocumentationBreaker + "\n\n**Parameters**\n\n" +
-                                          codeBlock("text", "┌───────────────┐\n"
-                                                            "│ value: string │\n"
-                                                            "└───────────────┘"));
+    CHECK_EQ(hoverBefore->contents.value, codeBlock("luau", "function mt:__call(value: string): ()") + kDocumentationBreaker + "### Parameters\n" + codeBlock("luau", "value: string"));
 
     lsp::SignatureHelpParams params;
     params.textDocument = lsp::TextDocumentIdentifier{uri};

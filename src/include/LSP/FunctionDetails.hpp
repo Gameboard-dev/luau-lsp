@@ -11,6 +11,7 @@ struct RaisedError
 {
     /// The name of the constant that holds the message, or empty if the message has no name
     std::string name;
+    /// Written in Markdown
     std::string description;
 };
 

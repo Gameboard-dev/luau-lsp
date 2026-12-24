@@ -415,14 +415,11 @@ TEST_CASE_FIXTURE(Fixture, "print_moonwave_documentation")
     auto documentation = printMoonwaveDocumentation(comments);
 
     CHECK_EQ(documentation, "Adds 5 to the input number\n"
-                            "\n\n**Parameters**\n"
-                            "\n"
-                            "```text\n"
-                            "┌───┬────────────────────────┐\n"
-                            "│ x │ number -- Input number │\n"
-                            "└───┴────────────────────────┘\n"
+                            "\n### Parameters\n"
+                            "```luau\n"
+                            "x: number -- Input number\n"
                             "```"
-                            "\n\n**Returns**\n"
+                            "\n\n### Returns\n"
                             "\n- number");
 }
 
@@ -436,19 +433,14 @@ TEST_CASE("print_moonwave_documentation_with_tags_over_several_lines")
                             "\n\n"
                             "\n\n"
                             "More details\n"
-                            "\n\n**Parameters**\n"
-                            "\n"
-                            "```text\n"
-                            "┌───┬────────────────────────────────────────────────┐\n"
-                            "│ x │ a number | nil that is optional                │\n"
-                            "├───┼────────────────────────────────────────────────┤\n"
-                            "│ y │                                                │\n"
-                            "├───┼────────────────────────────────────────────────┤\n"
-                            "│ z │ after a pipe, with enough words that it has to │\n"
-                            "│   │ continue on a second line                      │\n"
-                            "└───┴────────────────────────────────────────────────┘\n"
+                            "\n### Parameters\n"
+                            "```luau\n"
+                            "x -- a number | nil that is optional\n"
+                            "y\n"
+                            "z -- after a pipe, with enough words that it has to continue\n"
+                            "  -- on a second line\n"
                             "```"
-                            "\n\n**Returns**\n"
+                            "\n\n### Returns\n"
                             "\n- the sum of both");
 }
 
@@ -477,22 +469,14 @@ TEST_CASE_FIXTURE(Fixture, "print_throws_info")
     auto documentation = printMoonwaveDocumentation(comments);
 
     CHECK_EQ(documentation, "Adds 5 to the input number\n"
-                            "\n\n**Parameters**\n"
-                            "\n"
-                            "```text\n"
-                            "┌───┬────────────────────────┐\n"
-                            "│ x │ number -- Input number │\n"
-                            "└───┴────────────────────────┘\n"
+                            "\n### Parameters\n"
+                            "```luau\n"
+                            "x: number -- Input number\n"
                             "```"
-                            "\n\n**Returns**\n"
+                            "\n\n### Returns\n"
                             "\n- number"
-                            "\n\n**Errors**\n"
-                            "\n"
-                            "```text\n"
-                            "┌────────────┬───────────────────────┐\n"
-                            "│ NotANumber │ Input is not a number │\n"
-                            "└────────────┴───────────────────────┘\n"
-                            "```");
+                            "\n\n### Errors\n"
+                            "\n- **`NotANumber`**: Input is not a number");
 }
 
 TEST_CASE_FIXTURE(Fixture, "ignored_tags")
@@ -520,12 +504,9 @@ TEST_CASE_FIXTURE(Fixture, "ignored_tags")
     auto documentation = printMoonwaveDocumentation(comments);
 
     CHECK_EQ(documentation, "Adds 5 to the input number\n"
-                            "\n\n**Parameters**\n"
-                            "\n"
-                            "```text\n"
-                            "┌───┬───────────────────┐\n"
-                            "│ x │ number -- Testing │\n"
-                            "└───┴───────────────────┘\n"
+                            "\n### Parameters\n"
+                            "```luau\n"
+                            "x: number -- Testing\n"
                             "```");
 }
 

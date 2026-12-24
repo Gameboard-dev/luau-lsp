@@ -1321,10 +1321,7 @@ TEST_CASE_FIXTURE(Fixture, "function_call_hover_uses_resolved_generic_instantiat
 
     auto result = workspace.hover(params, nullptr);
     REQUIRE(result);
-    CHECK_EQ(result->contents.value, codeBlock("luau", "function identity(value: string): string") + kDocumentationBreaker + "\n\n**Parameters**\n\n" +
-                                          codeBlock("text", "┌───────────────┐\n"
-                                                            "│ value: string │\n"
-                                                            "└───────────────┘"));
+    CHECK_EQ(result->contents.value, codeBlock("luau", "function identity(value: string): string") + kDocumentationBreaker + "### Parameters\n" + codeBlock("luau", "value: string"));
 }
 
 TEST_CASE_FIXTURE(Fixture, "function_call_hover_uses_resolved_overload")
@@ -1446,9 +1443,9 @@ TEST_CASE_FIXTURE(Fixture, "hover_renders_function_documentation_params_and_retu
     REQUIRE(result);
     CHECK(result->contents.value.find("s: string") != std::string::npos);
     CHECK(result->contents.value.find("Finds a pattern in a string.") != std::string::npos);
-    CHECK(result->contents.value.find("**Parameters**") != std::string::npos);
+    CHECK(result->contents.value.find("### Parameters") != std::string::npos);
     CHECK(result->contents.value.find("The string.") != std::string::npos);
-    CHECK(result->contents.value.find("**Returns**") != std::string::npos);
+    CHECK(result->contents.value.find("### Returns") != std::string::npos);
     CHECK(result->contents.value.find("- The start of the match.") != std::string::npos);
 }
 
@@ -1811,10 +1808,10 @@ TEST_CASE_FIXTURE(Fixture, "hovering_a_function_lists_the_errors_it_can_raise")
     REQUIRE(result);
     CAPTURE(result->contents.value);
     CHECK_NE(result->contents.value.find("Places it."), std::string::npos);
-    CHECK_NE(result->contents.value.find("**Errors**"), std::string::npos);
-    CHECK_NE(result->contents.value.find("│ Blocked   │ Something is in the way."), std::string::npos);
-    CHECK_NE(result->contents.value.find("│ Untrusted │ The player can't build there."), std::string::npos);
-    CHECK_NE(result->contents.value.find("│           │ Zero is not allowed."), std::string::npos);
+    CHECK_NE(result->contents.value.find("### Errors"), std::string::npos);
+    CHECK_NE(result->contents.value.find("- **`Blocked`**: Something is in the way."), std::string::npos);
+    CHECK_NE(result->contents.value.find("- **`Untrusted`**: The player can't build there."), std::string::npos);
+    CHECK_NE(result->contents.value.find("- Zero is not allowed."), std::string::npos);
     CHECK_EQ(result->contents.value.find("Unused"), std::string::npos);
 }
 
@@ -1865,10 +1862,10 @@ TEST_CASE_FIXTURE(Fixture, "hovering_a_function_lists_errors_from_modules_checke
     REQUIRE(result);
     CAPTURE(result->contents.value);
     CHECK_NE(result->contents.value.find("Places it."), std::string::npos);
-    CHECK_NE(result->contents.value.find("**Errors**"), std::string::npos);
-    CHECK_NE(result->contents.value.find("│ Blocked   │ Something is in the way."), std::string::npos);
-    CHECK_NE(result->contents.value.find("│ Untrusted │ The player can't build there."), std::string::npos);
-    CHECK_NE(result->contents.value.find("│           │ Zero is not allowed."), std::string::npos);
+    CHECK_NE(result->contents.value.find("### Errors"), std::string::npos);
+    CHECK_NE(result->contents.value.find("- **`Blocked`**: Something is in the way."), std::string::npos);
+    CHECK_NE(result->contents.value.find("- **`Untrusted`**: The player can't build there."), std::string::npos);
+    CHECK_NE(result->contents.value.find("- Zero is not allowed."), std::string::npos);
     CHECK_EQ(result->contents.value.find("Unused"), std::string::npos);
 }
 
@@ -1897,7 +1894,7 @@ TEST_CASE_FIXTURE(Fixture, "hovering_a_function_leaves_out_errors_that_do_not_re
     REQUIRE(result);
     CAPTURE(result->contents.value);
     CHECK_NE(result->contents.value.find("Runs it."), std::string::npos);
-    CHECK_EQ(result->contents.value.find("**Errors**"), std::string::npos);
+    CHECK_EQ(result->contents.value.find("### Errors"), std::string::npos);
 }
 
 TEST_CASE_FIXTURE(Fixture, "error_tags_replace_and_add_to_the_errors_found")
@@ -1922,9 +1919,9 @@ TEST_CASE_FIXTURE(Fixture, "error_tags_replace_and_add_to_the_errors_found")
     auto result = workspace.hover(params, nullptr);
     REQUIRE(result);
     CAPTURE(result->contents.value);
-    CHECK_NE(result->contents.value.find("│ C │ Added"), std::string::npos);
-    CHECK_NE(result->contents.value.find("│ A │ Replaced"), std::string::npos);
-    CHECK_NE(result->contents.value.find("│ B │ Message B"), std::string::npos);
+    CHECK_NE(result->contents.value.find("- **`C`**: Added"), std::string::npos);
+    CHECK_NE(result->contents.value.find("- **`A`**: Replaced"), std::string::npos);
+    CHECK_NE(result->contents.value.find("- **`B`**: Message B"), std::string::npos);
     CHECK_EQ(result->contents.value.find("Message A"), std::string::npos);
 }
 
@@ -1953,7 +1950,7 @@ TEST_CASE_FIXTURE(Fixture, "errors_are_found_through_methods")
     REQUIRE(result);
     CAPTURE(result->contents.value);
     CHECK_NE(result->contents.value.find("Runs it."), std::string::npos);
-    CHECK_NE(result->contents.value.find("│ Through a method. │"), std::string::npos);
+    CHECK_NE(result->contents.value.find("- Through a method."), std::string::npos);
 }
 
 TEST_CASE_FIXTURE(Fixture, "hovering_a_constant_in_a_table_shows_its_value")
@@ -2052,9 +2049,9 @@ TEST_CASE_FIXTURE(Fixture, "hovering_a_function_lists_its_parameters_with_their_
     auto result = workspace.hover(params, nullptr);
     REQUIRE(result);
     CAPTURE(result->contents.value);
-    CHECK_NE(result->contents.value.find("│ name: string │\n"), std::string::npos);
-    CHECK_NE(result->contents.value.find("│ size: Size   │\n"), std::string::npos);
-    CHECK_NE(result->contents.value.find("│ ...: number  │\n"), std::string::npos);
+    CHECK_NE(result->contents.value.find("\nname: string\n"), std::string::npos);
+    CHECK_NE(result->contents.value.find("\nsize: Size\n"), std::string::npos);
+    CHECK_NE(result->contents.value.find("\n...: number\n"), std::string::npos);
 }
 
 TEST_CASE_FIXTURE(Fixture, "param_tags_describe_the_parameters_of_a_function")
@@ -2075,9 +2072,9 @@ TEST_CASE_FIXTURE(Fixture, "param_tags_describe_the_parameters_of_a_function")
     auto result = workspace.hover(params, nullptr);
     REQUIRE(result);
     CAPTURE(result->contents.value);
-    CHECK_NE(result->contents.value.find("│ name: string │          │"), std::string::npos);
-    CHECK_NE(result->contents.value.find("│ size: number │ In studs │"), std::string::npos);
-    CHECK_EQ(result->contents.value.find("│ self"), std::string::npos);
+    CHECK_NE(result->contents.value.find("\nname: string\n"), std::string::npos);
+    CHECK_NE(result->contents.value.find("\nsize: number -- In studs\n"), std::string::npos);
+    CHECK_EQ(result->contents.value.find("self:"), std::string::npos);
 }
 
 TEST_CASE_FIXTURE(Fixture, "a_documented_variable_holding_an_undocumented_function_keeps_its_documentation")
@@ -2098,7 +2095,7 @@ TEST_CASE_FIXTURE(Fixture, "a_documented_variable_holding_an_undocumented_functi
     REQUIRE(result);
     CAPTURE(result->contents.value);
     CHECK_NE(result->contents.value.find("The alias."), std::string::npos);
-    CHECK_NE(result->contents.value.find("│ x: number │"), std::string::npos);
+    CHECK_NE(result->contents.value.find("\nx: number\n"), std::string::npos);
 }
 
 TEST_SUITE_END();
