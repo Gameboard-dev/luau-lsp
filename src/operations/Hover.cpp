@@ -384,7 +384,7 @@ std::string WorkspaceFolder::hoverValueInComment(const Luau::ModuleName& moduleN
 {
     auto config = client->getConfiguration(rootUri);
     auto type = resolved.type();
-    auto name = reference.prefix ? *reference.prefix + "." + reference.name : reference.name;
+    auto name = reference.fullName();
     auto isProperty = !resolved.properties.empty();
 
     std::string contents;

@@ -377,6 +377,12 @@ void addCommentTokens(
             tokens.emplace_back(SemanticToken{nameStart, prefixEnd, prefixType, lsp::SemanticTokenModifiers::None});
             nameStart = {prefixEnd.line, prefixEnd.column + 1};
         }
+        for (const auto& part : reference.path)
+        {
+            Luau::Position partEnd{nameStart.line, nameStart.column + static_cast<unsigned int>(part.size())};
+            tokens.emplace_back(SemanticToken{nameStart, partEnd, lsp::SemanticTokenTypes::Property, lsp::SemanticTokenModifiers::None});
+            nameStart = {partEnd.line, partEnd.column + 1};
+        }
         tokens.emplace_back(SemanticToken{nameStart, reference.location.end, nameType, lsp::SemanticTokenModifiers::None});
     }
 }

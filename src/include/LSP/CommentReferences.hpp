@@ -9,13 +9,17 @@
 
 class TextDocument;
 
-/// A name written in backticks inside a comment, such as `Foo` or `Module.Foo`
+/// A name written in backticks inside a comment, such as `Foo`, `Module.Foo` or `Enum.Color.Red`
 struct CommentReference
 {
     std::optional<std::string> prefix;
+    /// The names between the prefix and the last one, such as `Color` in `Enum.Color.Red`
+    std::vector<std::string> path;
     std::string name;
     /// The location of the whole name, without the backticks
     Luau::Location location;
+
+    std::string fullName() const;
 };
 
 struct ResolvedCommentType
@@ -30,10 +34,10 @@ struct ResolvedCommentType
 struct ResolvedCommentValue
 {
     Luau::ScopePtr scope;
-    /// The variable, or the one before the dot if a property was named
+    /// The variable, or the one before the first dot if a property was named
     Luau::Symbol symbol;
     Luau::Binding binding;
-    /// The property after the dot. Holds several if the variable's type is a union, and none if there was no dot.
+    /// The property after the last dot. Holds several if the variable's type is a union, and none if there was no dot.
     std::vector<PropLookup> properties;
 
     Luau::TypeId type() const;

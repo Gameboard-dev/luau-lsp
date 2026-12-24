@@ -4,6 +4,7 @@
 #include <string_view>
 
 #include "Luau/AstQuery.h"
+#include "Luau/StringUtils.h"
 #include "LSP/TextDocument.hpp"
 
 static bool isIdentifier(std::string_view text)
@@ -51,15 +52,15 @@ static void findReferencesInLine(std::string_view line, unsigned int lineNumber,
         if (tickCount == 1)
         {
             auto content = line.substr(contentBegin, contentEnd - contentBegin);
-            auto dot = content.find('.');
-            auto prefix = dot == std::string_view::npos ? std::string_view{} : content.substr(0, dot);
-            auto name = dot == std::string_view::npos ? content : content.substr(dot + 1);
+            auto parts = Luau::split(content, '.');
 
-            if (isIdentifier(name) && (dot == std::string_view::npos || isIdentifier(prefix)))
+            // Splitting leaves out an empty part at the end
+            if (!content.empty() && content.back() != '.' && std::all_of(parts.begin(), parts.end(), isIdentifier))
             {
                 result.emplace_back(CommentReference{
-                    dot == std::string_view::npos ? std::nullopt : std::make_optional(std::string(prefix)),
-                    std::string(name),
+                    parts.size() == 1 ? std::nullopt : std::make_optional(std::string(parts.front())),
+                    parts.size() <= 2 ? std::vector<std::string>{} : std::vector<std::string>(parts.begin() + 1, parts.end() - 1),
+                    std::string(parts.back()),
                     Luau::Location{Luau::Position{lineNumber, static_cast<unsigned int>(contentBegin)},
                         Luau::Position{lineNumber, static_cast<unsigned int>(contentEnd)}},
                 });
@@ -106,8 +107,20 @@ std::optional<CommentReference> findCommentReferenceAtPosition(
     return std::nullopt;
 }
 
+std::string CommentReference::fullName() const
+{
+    std::string result = prefix ? *prefix + "." : "";
+    for (const auto& part : path)
+        result += part + ".";
+    return result + name;
+}
+
 std::optional<ResolvedCommentType> resolveCommentType(const Luau::Module& module, const CommentReference& reference)
 {
+    // Types are at most inside a module
+    if (!reference.path.empty())
+        return std::nullopt;
+
     auto scope = Luau::findScopeAtPosition(module, reference.location.begin);
     if (!scope)
         return std::nullopt;
@@ -159,7 +172,15 @@ std::optional<ResolvedCommentValue> resolveCommentValue(const Luau::Module& modu
     ResolvedCommentValue result{scope, binding->first, binding->second, {}};
     if (reference.prefix)
     {
-        for (const auto& lookup : lookupProp(Luau::follow(result.binding.typeId), reference.name))
+        auto parent = Luau::follow(result.binding.typeId);
+        for (const auto& part : reference.path)
+        {
+            auto lookups = lookupProp(parent, part);
+            if (lookups.empty() || !lookups[0].property.readTy)
+                return std::nullopt;
+            parent = Luau::follow(*lookups[0].property.readTy);
+        }
+        for (const auto& lookup : lookupProp(parent, reference.name))
             if (lookup.property.readTy)
                 result.properties.push_back(lookup);
         if (result.properties.empty())

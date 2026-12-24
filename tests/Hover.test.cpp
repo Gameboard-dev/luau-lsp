@@ -1711,6 +1711,41 @@ TEST_CASE_FIXTURE(Fixture, "hovering_a_member_of_a_required_module_in_a_comment_
     CHECK_NE(result->contents.value.find("Documentation of run"), std::string::npos);
 }
 
+TEST_CASE_FIXTURE(Fixture, "a_member_of_a_member_in_a_comment_can_be_looked_up")
+{
+    auto uri = newDocument("main.luau", R"(-- See `Enum.Color.Red`, `Enum.Color.Pink`, `Enum.Shade.Red`, `Enum.Color.` and `Enum..Red`
+const Enum = {
+    Color = {
+        --- Like a tomato.
+        Red = "red",
+    },
+}
+print(Enum)
+)");
+    lsp::TextDocumentIdentifier document{uri};
+    auto hover = workspace.hover(lsp::HoverParams{document, lsp::Position{0, 20}}, nullptr);
+    REQUIRE(hover);
+    CHECK_EQ(hover->contents.value, codeBlock("luau", "Enum.Color.Red: string = \"red\"") + kDocumentationBreaker + "Like a tomato.\n");
+
+    auto definition = workspace.gotoDefinition(lsp::DefinitionParams{document, lsp::Position{0, 20}}, nullptr);
+    REQUIRE_EQ(definition.size(), 1);
+    CHECK_EQ(definition[0].range.start, lsp::Position{4, 8});
+
+    auto tokens = workspace.semanticTokens(lsp::SemanticTokensParams{document}, nullptr);
+    REQUIRE(tokens);
+    // `Enum`, `Color` and `Red`: how far each is from the one before, and its length
+    REQUIRE_GE(tokens->data.size(), 15);
+    CHECK_EQ(std::vector<size_t>(tokens->data.begin(), tokens->data.begin() + 3), std::vector<size_t>{0, 8, 4});
+    CHECK_EQ(std::vector<size_t>(tokens->data.begin() + 5, tokens->data.begin() + 8), std::vector<size_t>{0, 5, 5});
+    CHECK_EQ(std::vector<size_t>(tokens->data.begin() + 10, tokens->data.begin() + 13), std::vector<size_t>{0, 6, 3});
+
+    for (size_t character : {35, 54, 72, 85})
+    {
+        CAPTURE(character);
+        CHECK_FALSE(workspace.hover(lsp::HoverParams{document, lsp::Position{0, character}}, nullptr));
+    }
+}
+
 TEST_CASE_FIXTURE(Fixture, "hovering_an_unknown_member_in_a_comment_shows_nothing")
 {
     auto [source, marker] = sourceWithMarker(R"(
