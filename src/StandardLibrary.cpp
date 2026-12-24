@@ -1,3 +1,4 @@
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <map>
@@ -11,13 +12,30 @@
 
 static constexpr std::string_view kLuauGlobal = "@luau/global/";
 
+/// A folder that only this user can write to. Elsewhere, someone else could replace the file with a link to one of the user's files.
+static std::optional<std::filesystem::path> getUserCacheDirectory()
+{
+#ifdef _WIN32
+    // Windows has a temporary folder for each user
+    std::error_code error;
+    auto directory = std::filesystem::temp_directory_path(error);
+    return error ? std::nullopt : std::make_optional(directory);
+#else
+    // Other systems share theirs. A relative path would be inside the folder that the server was started in, which may not be trusted.
+    if (auto cache = std::getenv("XDG_CACHE_HOME"); cache && std::filesystem::path(cache).is_absolute())
+        return std::filesystem::path(cache);
+    if (auto home = std::getenv("HOME"); home && std::filesystem::path(home).is_absolute())
+        return std::filesystem::path(home) / ".cache";
+    return std::nullopt;
+#endif
+}
+
 const Uri& getStandardLibraryUri()
 {
     static const Uri uri = []
     {
-        std::error_code error;
-        auto directory = std::filesystem::temp_directory_path(error);
-        return error ? Uri{} : Uri::file((directory / "brickadia-luau" / "LuauStandardLibrary.d.luau").u8string());
+        auto directory = getUserCacheDirectory();
+        return directory ? Uri::file((*directory / "brickadia-luau" / "LuauStandardLibrary.d.luau").u8string()) : Uri{};
     }();
     return uri;
 }

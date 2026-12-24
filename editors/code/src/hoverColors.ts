@@ -48,6 +48,17 @@ const DEFAULT_SCOPES: TokenScopes = {
   "method.defaultLibrary": ["support.function"],
 };
 
+/**
+ * What the server starts a hover with that has colors. Comments can come from mods of others, and could have the same HTML
+ * in them, but never at the very start.
+ */
+const COLORED_HOVER = "<!--luau-colors-->";
+
+const HEX_COLOR = /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
+
+/** Themes that include each other would otherwise be read forever */
+const MAX_INCLUDED_THEMES = 10;
+
 const MARKED_NAME = /<span style="color:var\(--luau-([a-zA-Z-]+)\);">(\w+)<\/span>/g;
 
 /** Themes are JSON files that can have comments and trailing commas */
@@ -66,11 +77,18 @@ export function parseTheme(text: string): Theme {
   );
 }
 
-async function readTheme(file: string): Promise<Theme> {
+async function readTheme(
+  file: string,
+  remaining = MAX_INCLUDED_THEMES,
+): Promise<Theme> {
   const theme = parseTheme(await readFile(file, "utf8"));
-  const base = theme.include
-    ? await readTheme(path.join(path.dirname(file), theme.include))
-    : {};
+  const base =
+    theme.include && remaining > 0
+      ? await readTheme(
+          path.join(path.dirname(file), theme.include),
+          remaining - 1,
+        )
+      : {};
   const colors = (t: Theme) =>
     Array.isArray(t.tokenColors) ? t.tokenColors : [];
   return {
@@ -168,7 +186,9 @@ export function applyColors(
 ): string {
   return markdown.replace(MARKED_NAME, (_, token, name) => {
     const color = getColor(token);
-    return color ? `<span style="color:${color};">${name}</span>` : name;
+    return color && HEX_COLOR.test(color)
+      ? `<span style="color:${color};">${name}</span>`
+      : name;
   });
 }
 
@@ -238,7 +258,7 @@ export class HoverColors {
     const marked = hover?.contents.filter(
       (content): content is vscode.MarkdownString =>
         content instanceof vscode.MarkdownString &&
-        content.value.search(MARKED_NAME) !== -1,
+        content.value.startsWith(COLORED_HOVER),
     );
     if (!marked?.length) {
       return hover;
@@ -250,10 +270,12 @@ export class HoverColors {
     });
     const theme = await this.theme;
     for (const content of marked) {
-      content.value = applyColors(content.value, (token) =>
-        theme && isHighlighted(theme)
-          ? findTokenColor(theme, this.languageScopes, token)
-          : undefined,
+      content.value = applyColors(
+        content.value.slice(COLORED_HOVER.length),
+        (token) =>
+          theme && isHighlighted(theme)
+            ? findTokenColor(theme, this.languageScopes, token)
+            : undefined,
       );
       content.supportHtml = true;
     }

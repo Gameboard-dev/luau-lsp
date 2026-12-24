@@ -1,7 +1,6 @@
 #include "LSP/FunctionDetails.hpp"
 
 #include <map>
-#include <regex>
 #include <set>
 #include <string_view>
 
@@ -401,17 +400,28 @@ std::string WorkspaceFolder::showConstantFields(const Luau::TypeId type, const s
     if (!table || table->definitionModuleName.empty() || table->props.size() > kMaxFields)
         return printedType;
 
-    // Only the table's own fields are indented once
-    static const std::regex kField(R"(^    (?:read )?([A-Za-z_]\w*): .*[^{(]$)");
+    // Finds the name in a line such as `    read Name: string,`. Only the table's own fields are indented once.
+    // This isn't a regex, as those can overflow the stack on a long line.
+    auto getFieldName = [](const std::string& line) -> std::string
+    {
+        const std::string indent = "    ";
+        const std::string read = "read ";
+        if (!Luau::startsWith(line, indent) || line.back() == '{' || line.back() == '(')
+            return "";
+        const size_t begin = indent.size() + (line.compare(indent.size(), read.size(), read) == 0 ? read.size() : 0);
+        const size_t end = line.find(": ", begin);
+        if (end == std::string::npos || end + 2 >= line.size())
+            return "";
+        return line.substr(begin, end - begin);
+    };
 
     std::string result;
     for (const auto& part : Luau::split(printedType, '\n'))
     {
         std::string line(part);
-        std::smatch match;
-        if (std::regex_match(line, match, kField))
+        if (auto name = getFieldName(line); !name.empty())
         {
-            auto prop = table->props.find(match[1].str());
+            auto prop = table->props.find(name);
             auto location = prop != table->props.end() ? prop->second.location : std::nullopt;
             auto value = location ? findConstantText(table->definitionModuleName, *location) : std::nullopt;
             if (value && value->find('\n') == std::string::npos)

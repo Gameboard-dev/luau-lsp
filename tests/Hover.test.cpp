@@ -1636,6 +1636,60 @@ TEST_CASE_FIXTURE(Fixture, "names_in_the_text_of_a_hover_are_colored_if_the_clie
                                          "`missing`, ``Foo`` and `a<b>` in &lt;b>."),
         std::string::npos);
     CHECK_NE(result->contents.value.find("`Foo` <b>"), std::string::npos);
+    CHECK(Luau::startsWith(result->contents.value, "<!--luau-colors-->"));
+}
+
+TEST_CASE_FIXTURE(Fixture, "html_in_comments_is_shown_as_text_in_colored_hovers")
+{
+    auto [source, marker] = sourceWithMarker(R"(
+        type Foo = { x: number }
+        --- Uses `Foo`.
+        --- \`<i1> `<ok1>` \\`<ok2>` <https://a.b> <httpx i2>
+        --- ````
+        --- ```
+        --- <ok3>
+        --- ````
+        --- <i3>
+        ---     ```
+        --- <i4>
+        --- ```a`<i5>
+        --- <i6>
+        local function r|un() end
+        --- <!--luau-colors--><i7>
+        local function other() end
+    )");
+    auto uri = newDocument("main.luau", source);
+    lsp::HoverParams params;
+    params.textDocument = lsp::TextDocumentIdentifier{uri};
+    params.position = marker;
+
+    client->coloredHover = true;
+    auto result = workspace.hover(params, nullptr);
+    params.position.line += 2;
+    auto other = workspace.hover(params, nullptr);
+    client->coloredHover = false;
+    REQUIRE(result);
+    CAPTURE(result->contents.value);
+    for (const std::string tag : {"i1", "i3", "i4", "i5", "i6"})
+        CHECK_NE(result->contents.value.find("&lt;" + tag + ">"), std::string::npos);
+    CHECK_NE(result->contents.value.find("&lt;httpx i2>"), std::string::npos);
+    for (const std::string text : {"`<ok1>`", "`<ok2>`", "<ok3>", "<https://a.b>"})
+        CHECK_NE(result->contents.value.find(text), std::string::npos);
+
+    // Nothing has a color here, so the client must not show HTML
+    REQUIRE(other);
+    CHECK_FALSE(Luau::startsWith(other->contents.value, "<!--"));
+}
+
+TEST_CASE_FIXTURE(Fixture, "hovering_works_with_very_long_lines")
+{
+    const std::string length(300000, ' ');
+    const std::string text(300000, 'a');
+    auto uri = newDocument("main.luau", "---" + length + "* " + text + "\n--- 1" + std::string(300000, '1') + "\nlocal t = { Name = \"" + text + "\" }\n");
+    lsp::HoverParams params;
+    params.textDocument = lsp::TextDocumentIdentifier{uri};
+    params.position = lsp::Position{2, 6};
+    CHECK(workspace.hover(params, nullptr));
 }
 
 TEST_CASE_FIXTURE(Fixture, "hovering_a_type_in_a_comment_without_backticks_shows_nothing")

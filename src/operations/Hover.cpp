@@ -502,18 +502,22 @@ static std::string printColoredReference(const std::string& line, const std::vec
     return result + "</code>";
 }
 
+/// Starts a hover that has colors. The client only shows HTML if it is at the very start, where text from comments can't be.
+static const std::string kColoredHover = "<!--luau-colors-->";
+
 /// Colors the names in backticks that exist in one of the scopes, which are tried in order
 static std::string colorReferences(const std::string& markdown, const std::vector<Luau::ScopePtr>& scopes)
 {
     std::string result;
     bool isColored = false;
-    bool isInCodeBlock = false;
-    // Until now HTML was shown as text, or left out. Links in angle brackets aren't HTML.
+    // How many backticks opened the code block, or zero outside of one
+    size_t codeBlockTicks = 0;
+    // Comments can come from mods of others, so their HTML is shown as text. Links in angle brackets aren't HTML.
     auto escape = [&](const std::string& line, size_t begin, size_t end)
     {
         for (size_t i = begin; i < end; ++i)
         {
-            if (line[i] == '<' && line.compare(i, 5, "<http") != 0)
+            if (line[i] == '<' && line.compare(i, 8, "<http://") != 0 && line.compare(i, 9, "<https://") != 0)
                 result += "&lt;";
             else
                 result += line[i];
@@ -527,11 +531,18 @@ static std::string colorReferences(const std::string& markdown, const std::vecto
         if (&part != &lines.front())
             result += '\n';
 
-        const auto indent = line.find_first_not_of(" \t>");
-        const bool isFence = indent != std::string::npos && line.compare(indent, 3, "```") == 0;
-        if (isFence)
-            isInCodeBlock = !isInCodeBlock;
-        if (isFence || isInCodeBlock)
+        // The same rules as in Markdown, so that text after a code block isn't mistaken for code
+        const auto indent = std::min(line.find_first_not_of(' '), line.size());
+        const auto ticksEnd = std::min(line.find_first_not_of('`', indent), line.size());
+        const auto ticks = indent <= 3 ? ticksEnd - indent : 0;
+        const bool isInCodeBlock = codeBlockTicks > 0;
+        const bool opens = !isInCodeBlock && ticks >= 3 && line.find('`', ticksEnd) == std::string::npos;
+        const bool closes = isInCodeBlock && ticks >= codeBlockTicks && line.find_first_not_of(" \t\r", ticksEnd) == std::string::npos;
+        if (opens)
+            codeBlockTicks = ticks;
+        else if (closes)
+            codeBlockTicks = 0;
+        if (opens || isInCodeBlock)
         {
             result += line;
             continue;
@@ -547,15 +558,27 @@ static std::string colorReferences(const std::string& markdown, const std::vecto
                 break;
             escape(line, position, begin);
 
+            // A backslash before a backtick makes it text
+            const auto lastOther = begin == 0 ? std::string::npos : line.find_last_not_of('\\', begin - 1);
+            const auto backslashes = begin - (lastOther == std::string::npos ? 0 : lastOther + 1);
+            if (backslashes % 2 == 1)
+            {
+                result += '`';
+                position = begin + 1;
+                continue;
+            }
+
             // Code is closed by as many backticks as it was opened with
             const auto contentBegin = std::min(line.find_first_not_of('`', begin), line.size());
-            const auto ticks = line.substr(begin, contentBegin - begin);
-            auto end = line.find(ticks, contentBegin);
-            while (end != std::string::npos && end + ticks.size() < line.size() && line[end + ticks.size()] == '`')
-                end = line.find(ticks, line.find_first_not_of('`', end));
-            position = end == std::string::npos ? contentBegin : end + ticks.size();
+            const auto opening = line.substr(begin, contentBegin - begin);
+            auto end = line.find(opening, contentBegin);
+            while (end != std::string::npos && end + opening.size() < line.size() && line[end + opening.size()] == '`')
+                end = line.find(opening, line.find_first_not_of('`', end));
+            position = end == std::string::npos ? contentBegin : end + opening.size();
 
             std::vector<SemanticToken> tokens;
+            while (reference != references.end() && reference->location.begin.column < contentBegin)
+                ++reference;
             if (reference != references.end() && reference->location.begin.column == contentBegin)
             {
                 for (size_t i = 0; i < scopes.size() && tokens.empty(); ++i)
@@ -567,7 +590,9 @@ static std::string colorReferences(const std::string& markdown, const std::vecto
         }
         escape(line, position, line.size());
     }
-    return isColored ? result : markdown;
+    if (isColored)
+        return kColoredHover + result;
+    return Luau::startsWith(markdown, kColoredHover) ? markdown.substr(kColoredHover.size()) : markdown;
 }
 
 std::vector<Luau::ScopePtr> WorkspaceFolder::findHoverScopes(

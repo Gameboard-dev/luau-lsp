@@ -6,47 +6,16 @@ Luau language server and VS Code extension for [Brickadia](https://brickadia.com
 
 This fork adds hover, go to definition and colors for the names in comments, among [other things](CHANGELOG.md). They aren't in the official version, which is the one on the VS Code Marketplace and on [Brickadia's releases page](https://github.com/Brickadia/luau-lsp/releases).
 
-1. Download the `.vsix` file for your system from [this fork's releases page](https://github.com/Gameboard-dev/luau-lsp/releases). If there isn't one, [build it](#building-the-extension).
+1. Download the `.vsix` file for your system from [this fork's releases page](https://github.com/Gameboard-dev/luau-lsp/releases/latest): `win32-x64` for Windows, or `linux-x64` for Linux.
 2. In VS Code, open the Extensions panel (`Ctrl+Shift+X`), click `...` at the top right, choose **Install from VSIX...** and pick the file. This replaces the official version if you have it.
 3. Press `Ctrl+Shift+P` and run **Developer: Reload Window**.
-4. Right-click **Brickadia Luau** in the Extensions panel and make sure that **Auto Update** is off. Otherwise, the next official version replaces this one.
+4. Right-click **Brickadia Luau** in the Extensions panel and make sure that **Auto Update** is off. Otherwise, a newer official version can replace this one.
 
 The language server is part of the extension, so there is nothing else to install. If you have set `brickadia-luau.server.path`, remove it to use the one that is included.
 
-You can also install it from a terminal. `--force` is needed if you already have a version with the same number:
-
-```sh
-code --install-extension <file>.vsix --force
-```
+You can also install it from a terminal with `code --install-extension <file>.vsix`. VS Code can then show a deprecation warning about `url.parse()`. It comes from VS Code itself, whichever extension you install, and can be ignored.
 
 To go back to the official version, uninstall the extension and install **Brickadia Luau** (`brickadia.brickadia-luau`) from the Marketplace.
-
-### Building the extension
-
-You need [Git](https://git-scm.com), [CMake](https://cmake.org/download/), [PowerShell 7](https://learn.microsoft.com/powershell/scripting/install/installing-powershell) and a C++ compiler. On Windows, that is [Visual Studio](https://visualstudio.microsoft.com) with **Desktop development with C++**.
-
-```sh
-git clone --recursive --branch hover-types-in-comments https://github.com/Gameboard-dev/luau-lsp.git
-cd luau-lsp
-```
-
-On Windows:
-
-```sh
-cmake -B build -DLSP_STATIC_CRT=ON
-cmake --build build --config Release --target Luau.LanguageServer.CLI --parallel 4
-pwsh editors/code/scripts/build.ps1 -Server build/Release/brickadia-luau-lsp.exe -Package
-```
-
-On Linux:
-
-```sh
-cmake -B build -DCMAKE_BUILD_TYPE=Release -DLSP_WERROR=OFF
-cmake --build build --target Luau.LanguageServer.CLI --parallel 4
-pwsh editors/code/scripts/build.ps1 -Server build/brickadia-luau-lsp -Package
-```
-
-The `.vsix` file is then in `editors/code`.
 
 ## Setup
 

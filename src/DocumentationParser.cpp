@@ -396,8 +396,22 @@ std::optional<std::string> printParameterDocumentation(
 /// Whether a line starts a list item, such as `* item`, `- item` or `1. item`
 static bool isListItem(const std::string& line)
 {
-    static const std::regex kListItem(R"(^\s*([*+-]|\d+[.)])\s)");
-    return std::regex_search(line, kListItem);
+    // This isn't a regex, as those can overflow the stack on a long line
+    const size_t begin = line.find_first_not_of(" \t");
+    if (begin == std::string::npos)
+        return false;
+
+    size_t end = begin + 1;
+    if (isdigit(static_cast<unsigned char>(line[begin])))
+    {
+        end = line.find_first_not_of("0123456789", begin);
+        if (end == std::string::npos || (line[end] != '.' && line[end] != ')'))
+            return false;
+        ++end;
+    }
+    else if (line[begin] != '*' && line[begin] != '+' && line[begin] != '-')
+        return false;
+    return end < line.size() && isspace(static_cast<unsigned char>(line[end]));
 }
 
 std::string printMoonwaveDocumentation(const std::vector<std::string>& comments, const FunctionDetails& function)
