@@ -3,6 +3,7 @@
 #include "LSP/Workspace.hpp"
 #include "LSP/LuauExt.hpp"
 #include "LuauFileUtils.hpp"
+#include <sstream>
 #include <filesystem>
 #include <regex>
 #include <algorithm>
@@ -133,23 +134,82 @@ static bool isSafeLearnMoreLink(std::string_view url)
     return true;
 }
 
-static constexpr const char* kParameterTableHeader = "\n| Name | Description |\n| --- | --- |";
-
-/// Prints one row of the parameter table. A row must stay on one line, and `|` would start a new cell
-static std::string parameterTableRow(const std::string& name, const std::string& description)
+/// The number of characters in UTF-8 text, for lining up columns
+static size_t displayWidth(std::string_view text)
 {
-    std::string cell;
-    for (char c : description)
+    return std::count_if(text.begin(), text.end(),
+        [](char c)
+        {
+            return (static_cast<unsigned char>(c) & 0xC0) != 0x80;
+        });
+}
+
+/// Splits text into lines of at most `width` characters. Only a single word can be longer
+static std::vector<std::string> wrapText(const std::string& text, size_t width)
+{
+    std::vector<std::string> lines{""};
+    std::istringstream words(text);
+    for (std::string word; words >> word;)
     {
-        if (c == '|')
-            cell += "\\|";
-        else if (c == '\n')
-            cell += ' ';
-        else if (c != '\r')
-            cell += c;
+        auto& line = lines.back();
+        if (line.empty())
+            line = word;
+        else if (displayWidth(line) + 1 + displayWidth(word) <= width)
+            line += " " + word;
+        else
+            lines.push_back(word);
     }
-    trim(cell);
-    return "\n| " + (name.empty() ? "" : inlineCode(name)) + " | " + cell + " |";
+    return lines;
+}
+
+/// Prints parameter names and descriptions as a table.
+/// Drawn with characters in a code block, because editors such as VS Code show Markdown tables in hovers without borders
+static std::string printParameterTable(const std::vector<std::pair<std::string, std::string>>& parameters)
+{
+    // Fits in VS Code's narrowest hover with its default font
+    constexpr size_t kMaxTableWidth = 60;
+    constexpr size_t kMinDescriptionWidth = 20;
+    // "│ " + " │ " + " │"
+    constexpr size_t kBorderWidth = 7;
+
+    std::vector<std::pair<std::string, std::string>> rows{{"Name", "Description"}};
+    rows.insert(rows.end(), parameters.begin(), parameters.end());
+
+    size_t nameWidth = 0;
+    for (const auto& [name, _] : rows)
+        nameWidth = std::max(nameWidth, displayWidth(name));
+
+    size_t maxDescriptionWidth = kMaxTableWidth - std::min(kMaxTableWidth - kMinDescriptionWidth, nameWidth + kBorderWidth);
+    size_t descriptionWidth = 0;
+    std::vector<std::vector<std::string>> descriptions;
+    for (const auto& [_, description] : rows)
+        for (const auto& line : descriptions.emplace_back(wrapText(description, maxDescriptionWidth)))
+            descriptionWidth = std::max(descriptionWidth, displayWidth(line));
+
+    auto pad = [](const std::string& text, size_t width)
+    {
+        return text + std::string(width - displayWidth(text), ' ');
+    };
+    auto border = [&](const char* left, const char* middle, const char* right)
+    {
+        std::string result = left;
+        for (size_t i = 0; i < nameWidth + 2; ++i)
+            result += "─";
+        result += middle;
+        for (size_t i = 0; i < descriptionWidth + 2; ++i)
+            result += "─";
+        return result + right;
+    };
+
+    std::string table = border("┌", "┬", "┐") + "\n";
+    for (size_t row = 0; row < rows.size(); ++row)
+    {
+        if (row > 0)
+            table += border("├", "┼", "┤") + "\n";
+        for (size_t line = 0; line < descriptions[row].size(); ++line)
+            table += "│ " + pad(line == 0 ? rows[row].first : "", nameWidth) + " │ " + pad(descriptions[row][line], descriptionWidth) + " │\n";
+    }
+    return codeBlock("text", table + border("└", "┴", "┘"));
 }
 
 static std::optional<std::string> printDocumentationImpl(const Luau::DocumentationDatabase& database, const Luau::DocumentationSymbol& symbol,
@@ -213,14 +273,15 @@ static std::optional<std::string> printDocumentationImpl(const Luau::Documentati
                     if (!result.empty())
                         result += "\n\n";
                     result += "**Parameters**\n";
-                    result += kParameterTableHeader;
+                    std::vector<std::pair<std::string, std::string>> rows;
                     for (const auto& param : func->parameters)
                     {
                         auto paramDoc = resolveDocumentationTextImpl(database, param.documentation, visited, depth + 1);
                         if (paramDoc.empty())
                             continue;
-                        result += parameterTableRow(param.name, paramDoc);
+                        rows.emplace_back(param.name, paramDoc);
                     }
+                    result += "\n" + printParameterTable(rows);
                 }
 
                 bool hasReturnDocs = false;
@@ -431,7 +492,7 @@ std::string printMoonwaveDocumentation(const std::vector<std::string>& comments)
     if (!params.empty())
     {
         result += "\n\n**Parameters**\n";
-        result += kParameterTableHeader;
+        std::vector<std::pair<std::string, std::string>> rows;
         for (auto& param : params)
         {
             auto paramText = param.substr(7);
@@ -443,8 +504,9 @@ std::string printMoonwaveDocumentation(const std::vector<std::string>& comments)
             if (Luau::startsWith(description, "|"))
                 description.erase(0, 1);
 
-            result += parameterTableRow(paramText.substr(0, space), description);
+            rows.emplace_back(paramText.substr(0, space), description);
         }
+        result += "\n" + printParameterTable(rows);
     }
 
     if (!returns.empty())

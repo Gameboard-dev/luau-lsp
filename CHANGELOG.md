@@ -12,7 +12,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Changed
 
-- Documentation now lists parameters in a table. In a comment, the name and description can be separated by a pipe: `@param name | description`
+- Documentation now lists parameters in a table with borders. In a comment, the name and description can be separated by a pipe: `@param name | description`
 
 ### Fixed
 
