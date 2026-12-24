@@ -206,7 +206,12 @@ public:
     std::string hoverTypeInComment(const Luau::ModuleName& moduleName, const CommentReference& reference, const ResolvedCommentType& resolved);
     std::string hoverValueInComment(const Luau::ModuleName& moduleName, const Luau::ModulePtr& module, const CommentReference& reference,
         const ResolvedCommentValue& resolved);
-    std::optional<lsp::Location> findTypeReferenceLocation(
+    /// Finds where a definitions file declares a type or a global that the given module can use.
+    std::vector<lsp::Location> findDeclaredLocations(const TextDocument& textDocument, const std::string& name, bool isType);
+    /// Converts a location in a module, which may be a definitions file.
+    std::vector<lsp::Location> resolveModuleLocation(
+        const Luau::ModuleName& moduleName, const Luau::Location& location, const Uri& requestedFrom);
+    std::vector<lsp::Location> findTypeReferenceLocations(
         const TextDocument& textDocument, const Luau::ScopePtr& scope, const std::optional<std::string>& prefix, const std::string& name);
 
     lsp::DefinitionResult gotoDefinition(const lsp::DefinitionParams& params, const LSPCancellationToken& cancellationToken);

@@ -366,6 +366,8 @@ std::string BrickadiaContentIndex::mapSchemaFieldToLuauType(const std::string& t
 
 std::string BrickadiaContentIndex::buildRuntimeOverlayDefinitions(const std::unordered_set<std::string>& reservedTypeNames)
 {
+    overlayTypeSources.clear();
+
     if (runtimeContentRegistries.empty())
         return {};
 
@@ -869,7 +871,10 @@ std::string BrickadiaContentIndex::buildRuntimeOverlayDefinitions(const std::uno
         const auto& structHierarchy = structIt->second;
 
         for (const std::string& id : structHierarchy.sortedIds)
+        {
             structTypeNames[id] = allocateRuntimeTypeName(id, /*needsKindType=*/false, leafCounts, usedTypeNames, nextSuffixByBase);
+            overlayTypeSources[structTypeNames[id]] = {structDefsById.at(id).kind, id};
+        }
 
         // Iterative post-order traversal so deeply nested structs cannot overflow the call stack.
         std::unordered_set<std::string> visited;
@@ -1038,6 +1043,9 @@ std::string BrickadiaContentIndex::buildRuntimeOverlayDefinitions(const std::uno
             const ExtractedDefinition& def = compDefs.at(id);
             const bool hasKind = !def.isAbstract;
             const std::string typeName = allocateRuntimeTypeName(id, hasKind, leafCounts, usedTypeNames, nextSuffixByBase);
+            overlayTypeSources[typeName] = {def.kind, id};
+            if (hasKind)
+                overlayTypeSources[typeName + "Type"] = {def.kind, id};
 
             emitInstanceExternType(compHierarchy, id, typeName, "ScriptComponent", compTypeNames, /*readOnlyFields=*/false);
             compTypeNames[id] = typeName;
@@ -1101,6 +1109,9 @@ std::string BrickadiaContentIndex::buildRuntimeOverlayDefinitions(const std::uno
 
             const ExtractedDefinition& def = defs.at(id);
             const std::string typeName = allocateRuntimeTypeName(id, hasKindType, leafCounts, usedTypeNames, nextSuffixByBase);
+            overlayTypeSources[typeName] = {def.kind, id};
+            if (hasKindType)
+                overlayTypeSources[typeName + "Type"] = {def.kind, id};
 
             if (reg.recordFields)
             {

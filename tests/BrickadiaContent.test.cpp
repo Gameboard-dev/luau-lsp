@@ -2323,4 +2323,80 @@ TEST_CASE("review_fix_regressions")
     }
 }
 
+TEST_CASE("go_to_definition_of_names_in_definitions_files")
+{
+    const std::string runtimeDefs = R"(
+declare extern type Object with end
+declare extern type Asset extends Object with
+    read name: string
+end
+declare extern type Player extends Object with end
+declare extern type ScriptComponent extends Object with end
+declare extern type ComponentType extends Asset with end
+declare extern type BrickType extends Asset with
+    read halfSize: number
+end
+export type Shared = { runtime: number }
+export type Notification<T> = { read Observe: (self: Notification<T>, handler: (event: T) -> ()) -> () }
+export type InputPort<T> = {}
+export type OutputPort<T> = {}
+export type ChatCommandCalledEvent<T = { read [string]: any }> = { read args: T }
+declare extern type ChatCommandType extends Asset with
+    read Called: Notification<ChatCommandCalledEvent>
+end
+declare brick: BrickType
+declare function makeBrick(): BrickType
+declare Content: {
+    read ChatCommand: { Get: (id: string) -> ChatCommandType?, All: () -> {ChatCommandType} },
+    read Component: { Get: (id: string) -> ComponentType?, All: () -> {ComponentType} },
+}
+)";
+    BrickadiaContentFixture f("mymod", ".types", runtimeDefs);
+    f.tempDir.write_child("mymod/bundle.json", R"({"modId":"mymod","dependencies":[]})");
+    f.openDoc("define/define.luau", R"(
+        Content.ChatCommand.Define("mymod:brick", { fields = { { name = "size", type = "integer" } } })
+    )");
+    f.workspace->refreshRuntimeContentOverlay();
+
+    int documents = 0;
+    auto check = [&](const std::string& sourceWithPipe, const std::string& file, const std::string& declaration)
+    {
+        CAPTURE(sourceWithPipe);
+        auto [source, marker] = sourceWithMarker(sourceWithPipe);
+        const Uri uri = f.openDoc("server/goto" + std::to_string(documents++) + ".luau", source);
+        auto result = f.workspace->gotoDefinition(lsp::DefinitionParams{lsp::TextDocumentIdentifier{uri}, marker}, nullptr);
+        REQUIRE_EQ(result.size(), 1);
+        CHECK_EQ(result[0].uri.filename(), file);
+
+        std::string text = runtimeDefs;
+        if (file == "define.luau")
+            text = f.workspace->fileResolver.getTextDocument(result[0].uri)->getText();
+        CHECK_NE(Luau::split(text, '\n').at(result[0].range.start.line).find(declaration), std::string::npos);
+    };
+
+    check("local x: Brick|Type? = nil", "Brickadia.d.luau", "declare extern type BrickType");
+    check("local x: Sha|red? = nil", "Brickadia.d.luau", "export type Shared");
+    check("-- A `Brick|Type`", "Brickadia.d.luau", "declare extern type BrickType");
+    check("local x = bri|ck", "Brickadia.d.luau", "declare brick");
+    check("local x = make|Brick()", "Brickadia.d.luau", "declare function makeBrick");
+    check("local x = Con|tent.ChatCommand", "Brickadia.d.luau", "declare Content");
+    check("local x = brick.half|Size", "Brickadia.d.luau", "read halfSize");
+
+    // Types generated from a content definition go to that definition
+    check("local x: Mymod|Brick? = nil", "define.luau", "mymod:brick");
+    check("local x: Brick|Type? = nil", "Brickadia.d.luau", "declare extern type BrickType");
+}
+
+TEST_CASE("go_to_definition_of_a_type_uses_the_definitions_of_the_environment")
+{
+    BrickadiaContentFixture f("mymod", ".types", "export type OnlyInRuntime = number\n");
+    for (const auto& [path, expected] : {std::pair{"server/a.luau", 1}, std::pair{"define/a.luau", 0}})
+    {
+        auto [source, marker] = sourceWithMarker("local x: OnlyIn|Runtime = 1");
+        const Uri uri = f.openDoc(path, source);
+        auto result = f.workspace->gotoDefinition(lsp::DefinitionParams{lsp::TextDocumentIdentifier{uri}, marker}, nullptr);
+        CHECK_EQ(result.size(), expected);
+    }
+}
+
 TEST_SUITE_END();

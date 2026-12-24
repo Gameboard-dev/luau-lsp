@@ -78,36 +78,126 @@ static std::vector<LocationInformation> findLocationsForExpr(const Luau::ModuleP
     return {};
 }
 
-std::optional<lsp::Location> WorkspaceFolder::findTypeReferenceLocation(
+struct DeclaredName
+{
+    std::string name;
+    Luau::Location location;
+    bool isType;
+};
+
+/// Reads the name that a statement in a definitions file declares
+static std::optional<DeclaredName> getDeclaredName(Luau::AstStat* stat)
+{
+    if (auto externType = stat->as<Luau::AstStatDeclareExternType>())
+        // The AST has no location for the name, so use the start of the declaration
+        return DeclaredName{externType->name.value, {externType->location.begin, externType->location.begin}, true};
+    if (auto alias = stat->as<Luau::AstStatTypeAlias>())
+        return DeclaredName{alias->name.value, alias->nameLocation, true};
+    if (auto global = stat->as<Luau::AstStatDeclareGlobal>())
+        return DeclaredName{global->name.value, global->nameLocation, false};
+    if (auto function = stat->as<Luau::AstStatDeclareFunction>())
+        return DeclaredName{function->name.value, function->nameLocation, false};
+    return std::nullopt;
+}
+
+static constexpr const char* RuntimeOverlayPackage = "@RuntimeContent";
+
+static lsp::Location toLspLocation(const TextDocument& document, const Luau::Location& location)
+{
+    return lsp::Location{document.uri(), lsp::Range{document.convertPosition(location.begin), document.convertPosition(location.end)}};
+}
+
+std::vector<lsp::Location> WorkspaceFolder::findDeclaredLocations(const TextDocument& textDocument, const std::string& name, bool isType)
+{
+    const auto environment = fileResolver.getEnvironmentForModule(fileResolver.getModuleName(textDocument.uri()));
+    const bool isContent = environment == ContentEnvironment;
+    const bool isTerrain = environment == TerrainEnvironment;
+
+    // Each environment has its own definitions, and the same name can be declared in several of them
+    auto isAvailable = [&](const std::string& packageName)
+    {
+        if (packageName == "@LSPPlugin")
+            return environment == "LSPPlugin";
+        if (resolvedContentDefinitionsFiles.count(packageName))
+            return isContent;
+        if (resolvedTerrainDefinitionsFiles.count(packageName))
+            return isTerrain;
+        return !isContent && !isTerrain && environment != "LSPPlugin";
+    };
+
+    if (isType && isAvailable(RuntimeOverlayPackage))
+    {
+        if (auto locations = brickadiaContent.gotoRuntimeOverlayType(*this, name, textDocument.uri()); !locations.empty())
+            return locations;
+    }
+
+    for (const auto& [packageName, state] : definitionsFileState)
+    {
+        if (packageName == RuntimeOverlayPackage || !isAvailable(packageName) || !state.sourceModule.root)
+            continue;
+
+        for (auto stat : state.sourceModule.root->body)
+        {
+            auto declared = getDeclaredName(stat);
+            if (declared && declared->isType == isType && declared->name == name)
+                return resolveModuleLocation(packageName, declared->location, textDocument.uri());
+        }
+    }
+
+    return {};
+}
+
+std::vector<lsp::Location> WorkspaceFolder::resolveModuleLocation(
+    const Luau::ModuleName& moduleName, const Luau::Location& location, const Uri& requestedFrom)
+{
+    if (auto it = definitionsFileState.find(moduleName); it != definitionsFileState.end())
+    {
+        const auto& [document, sourceModule, _] = it->second;
+
+        if (moduleName == RuntimeOverlayPackage)
+        {
+            // The overlay only exists in memory, so go to the content definition it was generated from
+            for (auto stat : sourceModule.root->body)
+                if (auto declared = getDeclaredName(stat); declared && declared->isType && stat->location.encloses(location))
+                    return brickadiaContent.gotoRuntimeOverlayType(*this, declared->name, requestedFrom);
+            return {};
+        }
+
+        // Only a file on disk can be opened
+        if (document.uri().scheme != "file")
+            return {};
+        return {toLspLocation(document, location)};
+    }
+
+    if (auto document = fileResolver.getOrCreateTextDocumentFromModuleName(moduleName))
+        return {toLspLocation(**document, location)};
+    return {};
+}
+
+std::vector<lsp::Location> WorkspaceFolder::findTypeReferenceLocations(
     const TextDocument& textDocument, const Luau::ScopePtr& scope, const std::optional<std::string>& prefix, const std::string& name)
 {
     if (!prefix)
     {
         auto location = lookupTypeLocation(*scope, name);
         if (!location)
-            return std::nullopt;
-        return lsp::Location{
-            textDocument.uri(), lsp::Range{textDocument.convertPosition(location->begin), textDocument.convertPosition(location->end)}};
+            return findDeclaredLocations(textDocument, name, /* isType: */ true);
+        return {toLspLocation(textDocument, *location)};
     }
 
     auto importedName = lookupImportedModule(*scope, *prefix);
     if (!importedName)
-        return std::nullopt;
+        return {};
 
     auto importedModule = getModule(*importedName, /* forAutocomplete: */ true);
     if (!importedModule)
-        return std::nullopt;
+        return {};
 
     const auto it = importedModule->exportedTypeBindings.find(name);
     if (it == importedModule->exportedTypeBindings.end() || !it->second.definitionLocation)
-        return std::nullopt;
+        return {};
 
-    auto document = fileResolver.getOrCreateTextDocumentFromModuleName(*importedName);
-    if (!document)
-        return std::nullopt;
-
-    auto location = *it->second.definitionLocation;
-    return lsp::Location{document->uri(), lsp::Range{document->convertPosition(location.begin), document->convertPosition(location.end)}};
+    return resolveModuleLocation(*importedName, *it->second.definitionLocation, textDocument.uri());
 }
 
 lsp::DefinitionResult WorkspaceFolder::gotoDefinition(const lsp::DefinitionParams& params, const LSPCancellationToken& cancellationToken)
@@ -130,11 +220,19 @@ lsp::DefinitionResult WorkspaceFolder::gotoDefinition(const lsp::DefinitionParam
     if (!sourceModule || !module)
         return result;
 
-    auto addBinding = [&](const Luau::Binding& binding)
+    auto addAll = [&](const std::vector<lsp::Location>& locations)
     {
-        // If it points to a global definition (i.e. at pos 0,0), return nothing
+        result.insert(result.end(), locations.begin(), locations.end());
+    };
+
+    auto addBinding = [&](const Luau::Binding& binding, const std::string& name)
+    {
+        // If it points to a global definition (i.e. at pos 0,0), look for it in the definitions files
         if (binding.location.begin == Luau::Position{0, 0} && binding.location.end == Luau::Position{0, 0})
+        {
+            addAll(findDeclaredLocations(*textDocument, name, /* isType: */ false));
             return;
+        }
 
         // Follow through the binding reference if it is a function type
         // This is particularly useful for `local X = require(...)` where `X` is a function - we want the actual function definition
@@ -162,14 +260,7 @@ lsp::DefinitionResult WorkspaceFolder::gotoDefinition(const lsp::DefinitionParam
             {
                 if (definitionModuleName)
                 {
-                    if (auto uri = platform->resolveToRealPath(*definitionModuleName))
-                    {
-                        if (auto document = fileResolver.getOrCreateTextDocumentFromModuleName(*definitionModuleName))
-                        {
-                            result.emplace_back(lsp::Location{
-                                *uri, lsp::Range{document->convertPosition(location->begin), document->convertPosition(location->end)}});
-                        }
-                    }
+                    addAll(resolveModuleLocation(*definitionModuleName, *location, params.textDocument.uri));
                 }
                 else
                 {
@@ -188,13 +279,12 @@ lsp::DefinitionResult WorkspaceFolder::gotoDefinition(const lsp::DefinitionParam
 
         if (auto type = resolveCommentType(*module, *reference))
         {
-            if (auto location = findTypeReferenceLocation(*textDocument, type->scope, type->prefix, reference->name))
-                result.emplace_back(*location);
+            addAll(findTypeReferenceLocations(*textDocument, type->scope, type->prefix, reference->name));
         }
         else if (auto value = resolveCommentValue(*module, *reference))
         {
             if (value->properties.empty())
-                addBinding(value->binding);
+                addBinding(value->binding, reference->name);
             else
                 addLocations(findLocationsForProperties(value->properties));
         }
@@ -203,7 +293,9 @@ lsp::DefinitionResult WorkspaceFolder::gotoDefinition(const lsp::DefinitionParam
 
     if (auto binding = Luau::findBindingAtPosition(*module, *sourceModule, position))
     {
-        addBinding(*binding);
+        auto expr = Luau::findExprAtPosition(*sourceModule, position);
+        auto global = expr ? expr->as<Luau::AstExprGlobal>() : nullptr;
+        addBinding(*binding, global ? global->name.value : "");
         return result;
     }
 
@@ -222,11 +314,7 @@ lsp::DefinitionResult WorkspaceFolder::gotoDefinition(const lsp::DefinitionParam
             return result;
 
         auto prefix = reference->prefix ? std::make_optional<std::string>(reference->prefix->value) : std::nullopt;
-        auto location = findTypeReferenceLocation(*textDocument, scope, prefix, reference->name.value);
-        if (!location)
-            return result;
-
-        result.emplace_back(*location);
+        addAll(findTypeReferenceLocations(*textDocument, scope, prefix, reference->name.value));
     }
 
     if (result.empty())
@@ -306,7 +394,10 @@ std::optional<lsp::Location> WorkspaceFolder::gotoTypeDefinition(
                 return std::nullopt;
 
             auto prefix = reference->prefix ? std::make_optional<std::string>(reference->prefix->value) : std::nullopt;
-            return findTypeReferenceLocation(*textDocument, scope, prefix, reference->name.value);
+            auto locations = findTypeReferenceLocations(*textDocument, scope, prefix, reference->name.value);
+            if (locations.empty())
+                return std::nullopt;
+            return locations.front();
         }
         return std::nullopt;
     };
@@ -329,10 +420,9 @@ std::optional<lsp::Location> WorkspaceFolder::gotoTypeDefinition(
 
             if (definitionModuleName && location)
             {
-                auto document = fileResolver.getOrCreateTextDocumentFromModuleName(*definitionModuleName);
-                if (document)
-                    return lsp::Location{
-                        document->uri(), lsp::Range{document->convertPosition(location->begin), document->convertPosition(location->end)}};
+                auto locations = resolveModuleLocation(*definitionModuleName, *location, params.textDocument.uri);
+                if (!locations.empty())
+                    return locations.front();
             }
         }
     }

@@ -17,6 +17,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Fixed
 
 - A `@param`, `@return`, `@error` or `@field` that continues on the next line no longer has the rest shown in the description. A blank line ends the tag
+- Go to definition now works for types, globals and members declared in a definitions file, such as `BrickType`. Names generated from a content definition, such as a chat command's arguments, go to that definition
 
 ## [1.71.0] - 2026-12-13
 
