@@ -2485,6 +2485,33 @@ declare Game: { read first: Entity }
     check("declare Game: { read first: Ent|ity }", "type Entity extends Object", "Has a position.", entity);
 }
 
+TEST_CASE("enums_have_the_same_tokens_in_code_and_in_comments")
+{
+    BrickadiaContentFixture f("mymod", ".types", R"(
+declare extern type Color with end
+declare Enum: { Color: { Red: Color, Blue: Color, [number]: Color? } }
+)");
+    f.tempDir.write_child("mymod/Meta/Bundle.json", R"({"type":"Mod","modId":"mymod","dependencies":[]})");
+    Uri uri = f.openDoc("mymod/server/main.luau", "-- `Enum.Color.Red`\nlocal x = Enum.Color.Red\n");
+    auto tokens = f.workspace->semanticTokens(lsp::SemanticTokensParams{lsp::TextDocumentIdentifier{uri}}, nullptr);
+    REQUIRE(tokens);
+    REQUIRE_EQ(tokens->data.size(), 30);
+    for (size_t line = 0; line < 2; ++line)
+    {
+        CAPTURE(line);
+        auto type = [&](size_t part)
+        {
+            return tokens->data.at((line * 3 + part) * 5 + 3);
+        };
+        CHECK_EQ(type(0), static_cast<size_t>(lsp::SemanticTokenTypes::Class));
+        CHECK_EQ(type(1), static_cast<size_t>(lsp::SemanticTokenTypes::Enum));
+        CHECK_EQ(type(2), static_cast<size_t>(lsp::SemanticTokenTypes::EnumMember));
+    }
+    // The modifiers are the same too
+    for (size_t part = 0; part < 3; ++part)
+        CHECK_EQ(tokens->data.at(part * 5 + 4), tokens->data.at((part + 3) * 5 + 4));
+}
+
 TEST_CASE("references_of_names_in_a_definitions_file_include_scripts")
 {
     BrickadiaContentFixture f("mymod", ".types", R"(

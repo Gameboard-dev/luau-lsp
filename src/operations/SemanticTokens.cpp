@@ -65,6 +65,50 @@ static lsp::SemanticTokenTypes inferTokenType(const Luau::TypeId ty, lsp::Semant
     return base;
 }
 
+/// Whether a table is an enum: all it holds are values of the type that it is named after, such as
+/// `Color: { Red: Color, Blue: Color }`
+static bool isEnum(const std::string& name, const Luau::TypeId ty)
+{
+    auto table = Luau::get<Luau::TableType>(Luau::follow(ty));
+    return table && !table->props.empty() &&
+           std::all_of(table->props.begin(), table->props.end(),
+               [&](const auto& prop)
+               {
+                   auto type = prop.second.readTy ? Luau::get<Luau::ExternType>(Luau::follow(*prop.second.readTy)) : nullptr;
+                   return type && type->name == name;
+               });
+}
+
+static lsp::SemanticTokenTypes inferPropertyTokenType(const std::string& name, const Luau::TypeId ty, const Luau::TypeId parentTy)
+{
+    if (isEnum(name, ty))
+        return lsp::SemanticTokenTypes::Enum;
+    if (auto type = Luau::get<Luau::ExternType>(Luau::follow(ty)); type && isEnum(type->name, parentTy))
+        return lsp::SemanticTokenTypes::EnumMember;
+    return inferTokenType(ty, lsp::SemanticTokenTypes::Property);
+}
+
+static const auto kBuiltinModifiers = lsp::SemanticTokenModifiers::DefaultLibrary | lsp::SemanticTokenModifiers::Readonly;
+
+static std::pair<lsp::SemanticTokenTypes, lsp::SemanticTokenModifiers> inferBuiltinTokenType(const std::string& name, const Luau::TypeId ty)
+{
+    // If it starts with an uppercase letter, flag it as a class
+    // Otherwise, flag it as a builtin
+    if (!name.empty() && isupper(static_cast<unsigned char>(name[0])))
+        return {lsp::SemanticTokenTypes::Class, lsp::SemanticTokenModifiers::DefaultLibrary};
+    return {inferTokenType(ty, lsp::SemanticTokenTypes::Variable), kBuiltinModifiers};
+}
+
+/// Whether the syntax highlighting colors a name as a constant in code, which it does for names in capitals
+static bool isConstantName(const std::string& name)
+{
+    return std::all_of(name.begin(), name.end(),
+        [](unsigned char c)
+        {
+            return isupper(c) || isdigit(c) || c == '_';
+        });
+}
+
 struct SemanticTokensVisitor : public Luau::AstVisitor
 {
     const Luau::ModulePtr& module;
@@ -250,19 +294,8 @@ struct SemanticTokensVisitor : public Luau::AstVisitor
         auto it = builtinGlobals.find(global->name);
         if (it != builtinGlobals.end() && strlen(global->name.value) > 0)
         {
-            // If it starts with an uppercase letter, flag it as a class
-            // Otherwise, flag it as a builtin
-            if (isupper(global->name.value[0]))
-            {
-                tokens.emplace_back(SemanticToken{
-                    global->location.begin, global->location.end, lsp::SemanticTokenTypes::Class, lsp::SemanticTokenModifiers::DefaultLibrary});
-            }
-            else
-            {
-                auto type = inferTokenType(it->second, lsp::SemanticTokenTypes::Variable);
-                tokens.emplace_back(SemanticToken{global->location.begin, global->location.end, type,
-                    lsp::SemanticTokenModifiers::DefaultLibrary | lsp::SemanticTokenModifiers::Readonly});
-            }
+            auto [type, modifiers] = inferBuiltinTokenType(global->name.value, it->second);
+            tokens.emplace_back(SemanticToken{global->location.begin, global->location.end, type, modifiers});
         }
         else
         {
@@ -295,15 +328,12 @@ struct SemanticTokensVisitor : public Luau::AstVisitor
         {
             auto prop = propInformation[0].property;
 
-            auto defaultType = lsp::SemanticTokenTypes::Property;
-            if (Luau::hasTag(prop.tags, "EnumItem"))
-                defaultType = lsp::SemanticTokenTypes::EnumMember;
-
-            auto type = inferTokenType(*prop.readTy, defaultType);
+            auto type = Luau::hasTag(prop.tags, "EnumItem") ? inferTokenType(*prop.readTy, lsp::SemanticTokenTypes::EnumMember)
+                                                            : inferPropertyTokenType(index->index.value, *prop.readTy, ty);
             auto modifiers = lsp::SemanticTokenModifiers::None;
             if (parentIsBuiltin)
             {
-                modifiers = modifiers | lsp::SemanticTokenModifiers::DefaultLibrary | lsp::SemanticTokenModifiers::Readonly;
+                modifiers = modifiers | kBuiltinModifiers;
             }
             else if (types::isMetamethod(std::string(index->index.value)))
             {
@@ -346,7 +376,9 @@ struct SemanticTokensVisitor : public Luau::AstVisitor
 std::vector<SemanticToken> getSemanticTokens(const Luau::Frontend& frontend, const Luau::ModulePtr& module, const Luau::SourceModule* sourceModule)
 {
     std::unordered_map<Luau::AstName, Luau::TypeId> builtinGlobals{};
-    fillBuiltinGlobals(builtinGlobals, *sourceModule->names, frontend.globals.globalScope);
+    // The scope around the module has the globals of its environment, which can have more definitions than the global scope
+    fillBuiltinGlobals(
+        builtinGlobals, *sourceModule->names, module->hasModuleScope() ? module->getModuleScope()->parent : frontend.globals.globalScope);
 
     SemanticTokensVisitor visitor{module, builtinGlobals};
     visitor.visit(sourceModule->root);
@@ -358,32 +390,49 @@ void addCommentTokens(
 {
     for (const auto& reference : findCommentReferences(sourceModule, textDocument))
     {
-        auto prefixType = lsp::SemanticTokenTypes::Namespace;
-        auto nameType = lsp::SemanticTokenTypes::Type;
-        if (!resolveCommentType(module, reference))
+        auto start = reference.location.begin;
+        auto addToken = [&](const std::string& name, lsp::SemanticTokenTypes type, lsp::SemanticTokenModifiers modifiers)
         {
-            auto value = resolveCommentValue(module, reference);
-            if (!value)
-                continue;
+            Luau::Position end{start.line, start.column + static_cast<unsigned int>(name.size())};
+            tokens.emplace_back(SemanticToken{start, end, type, modifiers});
+            start = {end.line, end.column + 1};
+        };
 
-            prefixType = lsp::SemanticTokenTypes::Variable;
-            nameType = inferTokenType(value->type(), reference.prefix ? lsp::SemanticTokenTypes::Property : lsp::SemanticTokenTypes::Variable);
+        if (resolveCommentType(module, reference))
+        {
+            if (reference.prefix)
+                addToken(*reference.prefix, lsp::SemanticTokenTypes::Namespace, lsp::SemanticTokenModifiers::None);
+            addToken(reference.name, lsp::SemanticTokenTypes::Type, lsp::SemanticTokenModifiers::None);
+            continue;
         }
 
-        auto nameStart = reference.location.begin;
-        if (reference.prefix)
+        auto value = resolveCommentValue(module, reference);
+        if (!value)
+            continue;
+
+        // The same colors as in code
+        const bool isBuiltin = !value->symbol.local;
+        const auto first = reference.prefix.value_or(reference.name);
+        auto parent = Luau::follow(value->binding.typeId);
+        auto [type, modifiers] = inferBuiltinTokenType(first, parent);
+        if (!isBuiltin)
         {
-            Luau::Position prefixEnd{nameStart.line, nameStart.column + static_cast<unsigned int>(reference.prefix->size())};
-            tokens.emplace_back(SemanticToken{nameStart, prefixEnd, prefixType, lsp::SemanticTokenModifiers::None});
-            nameStart = {prefixEnd.line, prefixEnd.column + 1};
+            type = inferTokenType(parent, lsp::SemanticTokenTypes::Variable);
+            modifiers = type == lsp::SemanticTokenTypes::Variable && isConstantName(first) ? lsp::SemanticTokenModifiers::Readonly
+                                                                                           : lsp::SemanticTokenModifiers::None;
         }
-        for (const auto& part : reference.path)
+        addToken(first, type, modifiers);
+        if (!reference.prefix)
+            continue;
+
+        modifiers = isBuiltin ? kBuiltinModifiers : lsp::SemanticTokenModifiers::None;
+        for (size_t i = 0; i < reference.path.size(); ++i)
         {
-            Luau::Position partEnd{nameStart.line, nameStart.column + static_cast<unsigned int>(part.size())};
-            tokens.emplace_back(SemanticToken{nameStart, partEnd, lsp::SemanticTokenTypes::Property, lsp::SemanticTokenModifiers::None});
-            nameStart = {partEnd.line, partEnd.column + 1};
+            addToken(reference.path[i], inferPropertyTokenType(reference.path[i], value->path[i], parent), modifiers);
+            parent = value->path[i];
+            modifiers = lsp::SemanticTokenModifiers::None;
         }
-        tokens.emplace_back(SemanticToken{nameStart, reference.location.end, nameType, lsp::SemanticTokenModifiers::None});
+        addToken(reference.name, inferPropertyTokenType(reference.name, value->type(), parent), modifiers);
     }
 }
 

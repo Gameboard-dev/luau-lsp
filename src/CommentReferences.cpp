@@ -169,7 +169,7 @@ std::optional<ResolvedCommentValue> resolveCommentValue(const Luau::Module& modu
     if (!binding)
         return std::nullopt;
 
-    ResolvedCommentValue result{scope, binding->first, binding->second, {}};
+    ResolvedCommentValue result{scope, binding->first, binding->second, {}, {}};
     if (reference.prefix)
     {
         auto parent = Luau::follow(result.binding.typeId);
@@ -179,6 +179,7 @@ std::optional<ResolvedCommentValue> resolveCommentValue(const Luau::Module& modu
             if (lookups.empty() || !lookups[0].property.readTy)
                 return std::nullopt;
             parent = Luau::follow(*lookups[0].property.readTy);
+            result.path.push_back(parent);
         }
         for (const auto& lookup : lookupProp(parent, reference.name))
             if (lookup.property.readTy)

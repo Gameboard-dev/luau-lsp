@@ -200,6 +200,19 @@ TEST_CASE_FIXTURE(Fixture, "types_in_backticks_in_comments_have_semantic_tokens"
     CHECK((textDocument->convertPosition(tokens[3].start) == lsp::Position{3, 57}));
 }
 
+TEST_CASE_FIXTURE(Fixture, "constants_in_comments_are_readonly")
+{
+    // As the syntax highlighting does in code, only names in capitals are colored as constants
+    auto uri = newDocument("main.luau", "-- `MAX_SIZE` `limit`\nconst MAX_SIZE = 1\nconst limit = 2\n");
+    auto result = workspace.semanticTokens(lsp::SemanticTokensParams{lsp::TextDocumentIdentifier{uri}}, nullptr);
+    REQUIRE(result);
+    REQUIRE_EQ(result->data.size(), 10);
+    CHECK_EQ(result->data[3], static_cast<size_t>(lsp::SemanticTokenTypes::Variable));
+    CHECK_EQ(result->data[4], static_cast<size_t>(lsp::SemanticTokenModifiers::Readonly));
+    CHECK_EQ(result->data[8], static_cast<size_t>(lsp::SemanticTokenTypes::Variable));
+    CHECK_EQ(result->data[9], static_cast<size_t>(lsp::SemanticTokenModifiers::None));
+}
+
 TEST_CASE_FIXTURE(Fixture, "variables_in_backticks_in_comments_have_semantic_tokens")
 {
     auto uri = newDocument("main.luau", R"(

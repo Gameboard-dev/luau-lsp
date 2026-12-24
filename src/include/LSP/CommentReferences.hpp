@@ -37,6 +37,8 @@ struct ResolvedCommentValue
     /// The variable, or the one before the first dot if a property was named
     Luau::Symbol symbol;
     Luau::Binding binding;
+    /// The types of the names in the reference's path
+    std::vector<Luau::TypeId> path;
     /// The property after the last dot. Holds several if the variable's type is a union, and none if there was no dot.
     std::vector<PropLookup> properties;
 
