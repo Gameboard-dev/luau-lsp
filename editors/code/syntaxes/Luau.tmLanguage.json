@@ -562,6 +562,29 @@
     "comment": {
       "patterns": [
         {
+          "begin": "^\\s*(---?)\\s*(```luau?)\\s*$",
+          "while": "^\\s*(?!---?\\s*```)(---?)",
+          "beginCaptures": {
+            "1": {
+              "name": "comment.line.double-dash.luau"
+            },
+            "2": {
+              "name": "comment.line.double-dash.luau"
+            }
+          },
+          "whileCaptures": {
+            "1": {
+              "name": "comment.line.double-dash.luau"
+            }
+          },
+          "contentName": "meta.embedded.block.luau",
+          "patterns": [
+            {
+              "include": "source.luau"
+            }
+          ]
+        },
+        {
           "name": "comment.block.luau",
           "begin": "--\\[(=*)\\[",
           "end": "\\]\\1\\]",
