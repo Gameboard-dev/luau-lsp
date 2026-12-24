@@ -1639,6 +1639,20 @@ TEST_CASE_FIXTURE(Fixture, "names_in_the_text_of_a_hover_are_colored_if_the_clie
     CHECK(Luau::startsWith(result->contents.value, "<!--luau-colors-->"));
 }
 
+TEST_CASE_FIXTURE(Fixture, "script_paths_in_colored_hovers_are_strings")
+{
+    auto [source, marker] = sourceWithMarker("--- See `define/define.luau`.\nlocal function r|un() end\n");
+    lsp::HoverParams params;
+    params.textDocument = lsp::TextDocumentIdentifier{newDocument("main.luau", source)};
+    params.position = marker;
+    client->coloredHover = true;
+    auto result = workspace.hover(params, nullptr);
+    client->coloredHover = false;
+    REQUIRE(result);
+    CAPTURE(result->contents.value);
+    CHECK_NE(result->contents.value.find("<code><span style=\"color:var(--luau-string);\">define/define.luau</span></code>"), std::string::npos);
+}
+
 TEST_CASE_FIXTURE(Fixture, "html_in_comments_cannot_pose_as_code_in_colored_hovers")
 {
     // Each comment has code that Markdown finds elsewhere than a line by line search does

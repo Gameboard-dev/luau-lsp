@@ -213,6 +213,24 @@ TEST_CASE_FIXTURE(Fixture, "constants_in_comments_are_readonly")
     CHECK_EQ(result->data[9], static_cast<size_t>(lsp::SemanticTokenModifiers::None));
 }
 
+TEST_CASE_FIXTURE(Fixture, "script_paths_in_comments_are_strings")
+{
+    // Something in scope with the same name comes first. The last line has no paths.
+    auto uri = newDocument("main.luau", "-- `server.luau` `define/my-file.luau`\n-- `Table.luau`\nlocal Table = { luau = 1 }\n"
+                                        "-- `.luau` `a/.luau` `a b.luau` `<b>.luau` `server.lua` server.luau\n");
+    auto result = workspace.semanticTokens(lsp::SemanticTokensParams{lsp::TextDocumentIdentifier{uri}}, nullptr);
+    REQUIRE(result);
+    std::vector<std::pair<size_t, size_t>> strings; // Start and length
+    for (size_t i = 0; i < result->data.size(); i += 5)
+        if (result->data[i + 3] == static_cast<size_t>(lsp::SemanticTokenTypes::String))
+            strings.emplace_back(result->data[i + 1], result->data[i + 2]);
+    REQUIRE_EQ(strings.size(), 2);
+    CHECK_EQ(strings[0].first, 4);
+    CHECK_EQ(strings[0].second, 11);
+    CHECK_EQ(strings[1].first, 14);
+    CHECK_EQ(strings[1].second, 19);
+}
+
 TEST_CASE_FIXTURE(Fixture, "variables_in_backticks_in_comments_have_semantic_tokens")
 {
     auto uri = newDocument("main.luau", R"(

@@ -18,6 +18,8 @@ struct CommentReference
     std::string name;
     /// Whether the last name comes after a colon instead of a dot
     bool isMethod = false;
+    /// Whether it could be a script instead, such as `server.luau`. The names are empty if it can only be a script, such as `define/define.luau`.
+    bool isFile = false;
     /// The location of the whole name, without the backticks
     Luau::Location location;
 

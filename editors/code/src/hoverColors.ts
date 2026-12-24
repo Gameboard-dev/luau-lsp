@@ -35,6 +35,7 @@ const DEFAULT_SCOPES: TokenScopes = {
   method: ["entity.name.function.member", "support.function"],
   variable: ["variable.other.readwrite", "entity.name.variable"],
   property: ["variable.other.property"],
+  string: ["string"],
   enumMember: ["variable.other.enummember"],
   "variable.readonly": ["variable.other.constant"],
   "property.readonly": ["variable.other.constant.property"],
@@ -59,7 +60,7 @@ const HEX_COLOR = /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
 /** Themes that include each other would otherwise be read forever */
 const MAX_INCLUDED_THEMES = 10;
 
-const MARKED_NAME = /<span style="color:var\(--luau-([a-zA-Z-]+)\);">(\w+)<\/span>/g;
+const MARKED_NAME = /<span style="color:var\(--luau-([a-zA-Z-]+)\);">([\w./-]+)<\/span>/g;
 
 /** Themes are JSON files that can have comments and trailing commas */
 export function parseTheme(text: string): Theme {
