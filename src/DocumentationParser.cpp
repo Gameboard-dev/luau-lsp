@@ -836,6 +836,20 @@ std::vector<std::string> WorkspaceFolder::getComments(const Luau::ModuleName& mo
     return readComments(moduleName, **textDocument, getCommentLocations(sourceModule, node), /* includeAllComments= */ false);
 }
 
+/// Whether a statement only requires modules, as in `local Module = require("./module")`
+static bool isRequireStatement(const Luau::AstStat* stat)
+{
+    auto local = stat->as<Luau::AstStatLocal>();
+    return local && local->values.size > 0 &&
+           std::all_of(local->values.begin(), local->values.end(),
+               [](const Luau::AstExpr* value)
+               {
+                   auto call = value->as<Luau::AstExprCall>();
+                   auto function = call ? call->func->as<Luau::AstExprGlobal>() : nullptr;
+                   return function && function->name == "require";
+               });
+}
+
 std::vector<std::string> WorkspaceFolder::getModuleComments(const Luau::ModuleName& moduleName)
 {
     auto sourceModule = frontend.getSourceModule(moduleName);
@@ -843,24 +857,54 @@ std::vector<std::string> WorkspaceFolder::getModuleComments(const Luau::ModuleNa
     if (!sourceModule || !sourceModule->root || !textDocument)
         return {};
 
-    const auto& body = sourceModule->root->body;
-    const auto codeLine = body.size > 0 ? body.data[0]->location.begin.line : std::numeric_limits<unsigned int>::max();
+    // The lines that hold the modules this one requires, and the line where the rest of its code starts
+    std::vector<std::pair<unsigned int, unsigned int>> requireLines;
+    auto codeLine = std::numeric_limits<unsigned int>::max();
+    for (auto stat : sourceModule->root->body)
+    {
+        if (!isRequireStatement(stat))
+        {
+            codeLine = stat->location.begin.line;
+            break;
+        }
+        requireLines.emplace_back(stat->location.begin.line, stat->location.end.line);
+    }
+    auto isRequireLine = [&](unsigned int line)
+    {
+        return std::any_of(requireLines.begin(), requireLines.end(),
+            [&](const auto& lines)
+            {
+                return line >= lines.first && line <= lines.second;
+            });
+    };
 
     std::vector<Luau::Comment> commentLocations;
+    // A comment right above code describes that instead, and one behind code belongs to its line
+    auto isModuleComment = [&]()
+    {
+        const auto nextLine = commentLocations.empty() ? 0 : commentLocations.back().location.end.line + 1;
+        return !commentLocations.empty() && nextLine < codeLine && !isRequireLine(nextLine);
+    };
     for (const auto& comment : sourceModule->commentLocations)
     {
         const auto line = comment.location.begin.line;
-        if (line >= codeLine || (!commentLocations.empty() && line > commentLocations.back().location.end.line + 1))
+        if (line >= codeLine)
             break;
+        if (!commentLocations.empty() && line > commentLocations.back().location.end.line + 1)
+        {
+            if (isModuleComment())
+                break;
+            commentLocations.clear();
+        }
         const bool isDirective = std::any_of(sourceModule->hotcomments.begin(), sourceModule->hotcomments.end(),
             [&](const auto& directive)
             {
                 return directive.location.begin == comment.location.begin;
             });
-        if (!isDirective)
+        if (!isDirective && !isRequireLine(line))
             commentLocations.push_back(comment);
     }
-    if (commentLocations.empty() || commentLocations.back().location.end.line + 1 >= codeLine)
+    if (!isModuleComment())
         return {};
     return readComments(moduleName, **textDocument, commentLocations, /* includeAllComments= */ true);
 }

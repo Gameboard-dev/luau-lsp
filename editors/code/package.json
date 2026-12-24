@@ -14,7 +14,7 @@
   "bugs": {
     "url": "https://github.com/Gameboard-dev/luau-lsp/issues"
   },
-  "version": "0.2.3",
+  "version": "0.2.4",
   "engines": {
     "vscode": "^1.82.0"
   },
@@ -78,6 +78,12 @@
           "light": "./assets/file-icon.svg",
           "dark": "./assets/file-icon.svg"
         }
+      },
+      {
+        "id": "jsonc",
+        "filenames": [
+          ".luaurc"
+        ]
       }
     ],
     "grammars": [
@@ -107,10 +113,19 @@
         }
       }
     ],
+    "semanticTokenTypes": [
+      {
+        "id": "link",
+        "description": "The path of a script in a comment"
+      }
+    ],
     "semanticTokenScopes": [
       {
         "language": "luau",
         "scopes": {
+          "link": [
+            "markup.underline.link"
+          ],
           "variable.defaultLibrary.readonly": [
             "constant.language.global.luau"
           ],

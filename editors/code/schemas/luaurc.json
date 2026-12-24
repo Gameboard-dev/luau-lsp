@@ -6,13 +6,19 @@
     "properties": {
         "languageMode": {
             "title": "Type checking mode",
-            "description": "A option that will affect which errors will be detected.",
+            "description": "Luau offers three different modes that control how strictly it checks your types. A file closer to the script overrides the settings, and so does a mode at the top of the script, such as --!strict.",
+            "markdownDescription": "Luau offers three different modes that control how strictly it checks your types. A `.luaurc` file closer to the script overrides the settings, and so does a mode at the top of the script, such as `--!strict`.\n\n[Type inference modes](https://luau.org/types/#type-inference-modes) | [About .luaurc](https://rfcs.luau.org/config-luaurc.html)",
             "default": "nonstrict",
             "examples": [
                 "strict"
             ],
             "type": "string",
-            "enum": ["strict", "nonstrict", "nocheck"]
+            "enum": ["strict", "nonstrict", "nocheck"],
+            "markdownEnumDescriptions": [
+                "In `strict` mode, Luau is smarter about tracking types across statements.\n\n[Luau documentation](https://luau.org/types/#--strict)",
+                "In `nonstrict` mode, the type checker is more forgiving: if it can't figure out what type something is early on, it infers the type could be anything (the `any` type) and lets you proceed without errors.\n\n[Luau documentation](https://luau.org/types/#--nonstrict)",
+                "`nocheck` mode completely disables the type inference engine.\n\n[Luau documentation](https://luau.org/types/#--nocheck)"
+            ]
         },
         "lintErrors": {
             "title": "Report lint errors",

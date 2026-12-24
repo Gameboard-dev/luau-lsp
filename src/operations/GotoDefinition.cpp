@@ -213,6 +213,26 @@ std::vector<lsp::Location> WorkspaceFolder::findTypeReferenceLocations(
     return resolveModuleLocation(*importedName, *it->second.definitionLocation, textDocument.uri());
 }
 
+std::optional<Uri> WorkspaceFolder::findFileInComment(const TextDocument& textDocument, const CommentReference& reference) const
+{
+    auto folder = textDocument.uri().parent();
+    if (!reference.isFile || !folder)
+        return std::nullopt;
+
+    const auto path = textDocument.getText(
+        lsp::Range{textDocument.convertPosition(reference.location.begin), textDocument.convertPosition(reference.location.end)});
+
+    // Comments can come from mods of others, so they can't lead outside of the workspace
+    const auto root = !rootUri.path.empty() && rootUri.isAncestorOf(*folder) ? rootUri : *folder;
+    for (; folder && root.isAncestorOf(*folder); folder = folder->parent())
+    {
+        auto file = folder->resolvePath(path);
+        if (root.isAncestorOf(file) && file.isFile())
+            return file;
+    }
+    return std::nullopt;
+}
+
 lsp::DefinitionResult WorkspaceFolder::gotoDefinition(const lsp::DefinitionParams& params, const LSPCancellationToken& cancellationToken)
 {
     if (params.textDocument.uri == getStandardLibraryUri())
@@ -307,7 +327,12 @@ lsp::DefinitionResult WorkspaceFolder::gotoDefinition(const lsp::DefinitionParam
         if (!reference)
             return result;
 
-        if (auto type = resolveCommentType(*module, *reference))
+        if (reference->isFile)
+        {
+            if (auto file = findFileInComment(*textDocument, *reference))
+                result.emplace_back(lsp::Location{*file, lsp::Range{{0, 0}, {0, 0}}});
+        }
+        else if (auto type = resolveCommentType(*module, *reference))
         {
             addAll(findTypeReferenceLocations(*textDocument, type->scope, type->prefix, reference->name));
         }

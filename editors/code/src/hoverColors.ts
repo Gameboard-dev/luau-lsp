@@ -55,6 +55,10 @@ const DEFAULT_SCOPES: TokenScopes = {
  */
 const COLORED_HOVER = "<!--luau-colors-->";
 
+/** The server's token for the path of a script, which has the color of a link. Hovers can use that one by its name. */
+const LINK_TOKEN = "link";
+const LINK_COLOR = "var(--vscode-textLink-foreground)";
+
 const HEX_COLOR = /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
 
 /** Themes that include each other would otherwise be read forever */
@@ -187,7 +191,7 @@ export function applyColors(
 ): string {
   return markdown.replace(MARKED_NAME, (_, token, name) => {
     const color = getColor(token);
-    return color && HEX_COLOR.test(color)
+    return color && (color === LINK_COLOR || HEX_COLOR.test(color))
       ? `<span style="color:${color};">${name}</span>`
       : name;
   });
@@ -275,7 +279,9 @@ export class HoverColors {
         content.value.slice(COLORED_HOVER.length),
         (token) =>
           theme && isHighlighted(theme)
-            ? findTokenColor(theme, this.languageScopes, token)
+            ? token === LINK_TOKEN
+              ? LINK_COLOR
+              : findTokenColor(theme, this.languageScopes, token)
             : undefined,
       );
       content.supportHtml = true;

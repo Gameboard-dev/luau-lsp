@@ -1054,4 +1054,54 @@ TEST_CASE_FIXTURE(Fixture, "go_to_definition_in_a_comment_of_a_standard_library_
     CHECK_EQ(line.substr(result[0].range.start.character, result[0].range.end.character - result[0].range.start.character), "floor");
 }
 
+TEST_CASE_FIXTURE(Fixture, "path_of_a_script_in_a_comment_opens_the_script")
+{
+    // The folder above the workspace has a file that must not be found
+    workspace.rootUri = Uri::file(tempDir.path()).resolvePath("open");
+    tempDir.write_child("outside.luau", "");
+    for (auto file : {"open/mod/define/define.luau", "open/mod/server/player.luau", "open/mod/player.luau", "open/top.luau", "open/mod/server/names.luau"})
+        tempDir.write_child(file, "return {}\n");
+
+    auto go = [&](const std::string& path, const std::string& document = "mod/server/server.luau")
+    {
+        auto uri = newDocument(document, "");
+        updateDocument(uri, "-- See `" + path + "`.\nlocal names = { luau = 1 }\nreturn names\n");
+        lsp::DefinitionParams params;
+        params.textDocument = lsp::TextDocumentIdentifier{uri};
+        params.position = lsp::Position{0, 9};
+        return workspace.gotoDefinition(params, nullptr);
+    };
+    auto check = [&](const std::string& path, const std::string& expected)
+    {
+        CAPTURE(path);
+        auto result = go(path);
+        REQUIRE_EQ(result.size(), 1);
+        CHECK_EQ(result[0].uri, workspace.rootUri.resolvePath(expected));
+        CHECK_EQ(result[0].range, lsp::Range{{0, 0}, {0, 0}});
+    };
+
+    check("./define/define.luau", "mod/define/define.luau");
+    check("./../define/define.luau", "mod/define/define.luau");
+    check("./player.luau", "mod/server/player.luau");
+    check("./mod/player.luau", "mod/player.luau");
+    check("./top.luau", "top.luau");
+
+    CHECK(go("./missing.luau").empty());
+    CHECK(go("./define.luau").empty());
+    CHECK(go("./outside.luau").empty());
+    CHECK(go("./../../../outside.luau").empty());
+    CHECK(go("./" + Uri::file(tempDir.path()).resolvePath("outside.luau").path).empty());
+    // A file that isn't in the workspace only finds those next to it or below
+    CHECK_EQ(go("./outside.luau", "../main.luau").size(), 1);
+    CHECK(go("./../outside.luau", "../other/main.luau").empty());
+
+    // Without the start of a path, it can only be a name
+    CHECK(go("player.luau").empty());
+    CHECK(go("define/define.luau").empty());
+    CHECK(go("../define/define.luau").empty());
+    auto result = go("names.luau");
+    REQUIRE_EQ(result.size(), 1);
+    CHECK_EQ(result[0].uri, workspace.rootUri.resolvePath("mod/server/server.luau"));
+}
+
 TEST_SUITE_END();

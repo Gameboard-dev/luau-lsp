@@ -454,20 +454,30 @@ std::string WorkspaceFolder::hoverValueInComment(const Luau::ModuleName& moduleN
 }
 
 /// Explains directives, which are comments that change how Luau treats the file, such as `--!strict`
+/// The descriptions follow Luau's own documentation, which each one links to
 static std::optional<std::string> printDirectiveDocumentation(const Luau::HotComment& directive)
 {
     static const std::unordered_map<std::string, const char*> kDescriptions{
-        {"strict", "Checks the types of everything in this file, including code without type annotations."},
-        {"nonstrict", "Checks types in this file, but only reports problems that are likely to cause errors when the script runs."},
-        {"nocheck", "Turns off type checking in this file."},
-        {"native", "Asks for this file to be compiled to machine code instead of bytecode.\n\n"
-                   "This can speed up code that mostly does calculations, but uses more memory and takes longer to load. "
-                   "It only has an effect if the game has native code generation turned on, and never changes what the code does."},
-        {"optimize", "Sets how much the compiler optimizes this file:\n"
-                     "- `0`: not at all\n"
-                     "- `1`: without making the code harder to debug\n"
-                     "- `2`: as much as possible, such as by inlining functions and unrolling loops"},
-        {"nolint", "Turns off lint warnings in this file. Add the name of a warning to only turn off that one, such as `--!nolint LocalUnused`."},
+        {"strict", "In `strict` mode, Luau is smarter about tracking types across statements. "
+                   "For example, after `foo = 1` it infers that `foo` must be a `number`, even if `foo` was declared without a type.\n\n"
+                   "[Luau documentation](https://luau.org/types/#--strict)"},
+        {"nonstrict", "In `nonstrict` mode, the type checker is more forgiving: if it can't figure out what type something is early on, "
+                      "it infers the type could be anything (the `any` type) and lets you proceed without errors.\n\n"
+                      "[Luau documentation](https://luau.org/types/#--nonstrict)"},
+        {"nocheck", "`nocheck` mode completely disables the type inference engine for the file.\n\n"
+                    "[Luau documentation](https://luau.org/types/#--nocheck)"},
+        {"native", "Requests that the script be compiled with native code generation, which can improve performance for compute-heavy functions. "
+                   "It is the script-level equivalent of the `@native` attribute. Native code generation is an optional component of Luau.\n\n"
+                   "[Luau documentation](https://luau.org/attributes/#native)"},
+        {"optimize", "Sets the optimization level of the compiler:\n"
+                     "- `0`: no optimization\n"
+                     "- `1`: baseline optimization level that doesn't prevent debuggability\n"
+                     "- `2`: includes optimizations that harm debuggability such as inlining\n\n"
+                     "[Luau documentation](https://luau.org/performance/#function-inlining-and-loop-unrolling)"},
+        {"nolint", "`--!nolint NAME` at the top of the file suppresses the warning with that name. "
+                   "`--!nolint` can be used to completely disable all warnings. "
+                   "The type checker is separate from the linter, and will still be enabled.\n\n"
+                   "[Luau documentation](https://luau.org/lint/)"},
     };
 
     auto description = kDescriptions.find(directive.content.substr(0, directive.content.find_first_of(" \t")));
@@ -480,6 +490,21 @@ static std::optional<std::string> printDirectiveDocumentation(const Luau::HotCom
     return contents;
 }
 
+std::string WorkspaceFolder::hoverFileInComment(const Uri& file)
+{
+    auto contents = inlineCode("./" + (rootUri.isAncestorOf(file) ? file.lexicallyRelative(rootUri) : file.filename()));
+    // A definitions file can't be checked like a script
+    if (findDefinitionsFile(file) || endsWith(file.path, ".d.luau"))
+        return contents;
+
+    // The script might not have been read yet, and the names in its comment are only colored once it is checked
+    auto moduleName = fileResolver.getModuleName(file);
+    checkStrict(moduleName, /* cancellationToken= */ nullptr, /* forAutocomplete: */ false);
+    if (auto comments = getModuleComments(moduleName); !comments.empty())
+        contents += kDocumentationBreaker + printMoonwaveDocumentation(comments);
+    return contents;
+}
+
 std::optional<lsp::Hover> WorkspaceFolder::hoverInComment(const Luau::ModuleName& moduleName, const Luau::SourceModule& sourceModule,
     const Luau::ModulePtr& module, const TextDocument& textDocument, const Luau::Position& position)
 {
@@ -487,6 +512,11 @@ std::optional<lsp::Hover> WorkspaceFolder::hoverInComment(const Luau::ModuleName
     if (!reference)
         return std::nullopt;
 
+    if (reference->isFile)
+    {
+        auto file = findFileInComment(textDocument, *reference);
+        return file ? std::make_optional(lsp::Hover{{lsp::MarkupKind::Markdown, hoverFileInComment(*file)}}) : std::nullopt;
+    }
     if (auto type = resolveCommentType(*module, *reference))
         return lsp::Hover{{lsp::MarkupKind::Markdown, hoverTypeInComment(moduleName, *reference, *type)}};
     if (auto value = resolveCommentValue(*module, *reference))

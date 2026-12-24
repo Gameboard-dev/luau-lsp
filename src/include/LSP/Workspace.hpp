@@ -195,6 +195,7 @@ public:
     std::vector<std::pair<Luau::ModuleName, Luau::Position>>* commentSources = nullptr;
     std::vector<std::string> getComments(const Luau::ModuleName& moduleName, const Luau::Location& node);
     /// Finds the comment at the top of a module that describes it, which can also start with two dashes.
+    /// It can come after the modules that are required first.
     /// A blank line separates it from the code, as it otherwise describes the first statement.
     std::vector<std::string> getModuleComments(const Luau::ModuleName& moduleName);
     std::vector<std::string> readComments(const Luau::ModuleName& moduleName, const TextDocument& textDocument,
@@ -259,6 +260,10 @@ public:
 
     std::optional<lsp::Hover> hoverInComment(const Luau::ModuleName& moduleName, const Luau::SourceModule& sourceModule,
         const Luau::ModulePtr& module, const TextDocument& textDocument, const Luau::Position& position);
+    /// Finds the script that a comment names, such as `./define/define.luau`. The path can start from the folder of the comment's file
+    /// or from any folder above it, up to that of the workspace. The nearest one is used.
+    std::optional<Uri> findFileInComment(const TextDocument& textDocument, const CommentReference& reference) const;
+    std::string hoverFileInComment(const Uri& file);
     std::string hoverTypeInComment(const Luau::ModuleName& moduleName, const CommentReference& reference, const ResolvedCommentType& resolved);
     std::string hoverValueInComment(const Luau::ModuleName& moduleName, const Luau::ModulePtr& module, const CommentReference& reference,
         const ResolvedCommentValue& resolved);

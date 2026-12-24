@@ -396,6 +396,9 @@ std::vector<SemanticToken> getReferenceTokens(const Luau::ScopePtr& scope, const
         start = {end.line, end.column + 1};
     };
 
+    if (reference.isFile)
+        return {SemanticToken{reference.location.begin, reference.location.end, lsp::SemanticTokenTypes::Link, lsp::SemanticTokenModifiers::None}};
+
     if (resolveCommentType(scope, reference))
     {
         if (reference.prefix)
@@ -406,13 +409,7 @@ std::vector<SemanticToken> getReferenceTokens(const Luau::ScopePtr& scope, const
 
     auto value = resolveCommentValue(scope, reference);
     if (!value)
-    {
-        // As in code, where the path of a script is a string
-        if (reference.isFile)
-            tokens.emplace_back(SemanticToken{
-                reference.location.begin, reference.location.end, lsp::SemanticTokenTypes::String, lsp::SemanticTokenModifiers::None});
         return tokens;
-    }
 
     // The same colors as in code
     const bool isBuiltin = !value->symbol.local && !value->isTypeMember;

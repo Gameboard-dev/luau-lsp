@@ -1667,14 +1667,56 @@ TEST_CASE_FIXTURE(Fixture, "variable_that_holds_a_module_shows_the_comment_at_th
     CHECK_EQ(hover("inside", code + "-- After\n").find("After"), std::string::npos);
     hover("empty", "");
 
+    const std::string imports = "--!strict\n-- Imports\nlocal Empty = require(\"./empty.luau\") -- Behind\nconst Other = require(\"./block.luau\")\n";
+    contents = hover("below", imports + "\n-- Described\n-- further.\n\n--- Attached\n" + code);
+    CHECK_NE(contents.find("Described\nfurther."), std::string::npos);
+    for (auto other : {"Imports", "Behind", "Attached"})
+        CHECK_EQ(contents.find(other), std::string::npos);
+    contents = hover("above", "-- Described\n\n" + imports + "\n-- Section\n\n" + code);
+    CHECK_NE(contents.find("Described"), std::string::npos);
+    CHECK_EQ(contents.find("Section"), std::string::npos);
+    contents = hover("undescribed", imports + "\n-- Constants\n" + code);
+    for (auto other : {"Imports", "Behind", "Constants"})
+        CHECK_EQ(contents.find(other), std::string::npos);
+
     contents = hover("own", "-- Module\n\n" + code, "--- Own\n");
     CHECK_NE(contents.find("Own"), std::string::npos);
     CHECK_EQ(contents.find("-- Module"), std::string::npos);
 }
 
-TEST_CASE_FIXTURE(Fixture, "script_paths_in_colored_hovers_are_strings")
+TEST_CASE_FIXTURE(Fixture, "path_of_a_script_in_a_comment_shows_the_comment_at_the_top_of_the_script")
 {
-    auto [source, marker] = sourceWithMarker("--- See `define/define.luau`.\nlocal function r|un() end\n");
+    tempDir.write_child("define/described.luau", "--!strict\n\n-- Defines `Foo`.\n\ntype Foo = number\nreturn {}\n");
+    tempDir.write_child("define/plain.luau", "return {}\n");
+    tempDir.write_child("define/broken.luau", "-- Broken.\n\nlocal = \n");
+    tempDir.write_child("define/types.d.luau", "-- Types.\n\ndeclare x: number\n");
+    auto hover = [&](const std::string& path)
+    {
+        auto uri = newDocument("server/server.luau", "");
+        updateDocument(uri, "-- See `" + path + "`.\nreturn {}\n");
+        lsp::HoverParams params;
+        params.textDocument = lsp::TextDocumentIdentifier{uri};
+        params.position = lsp::Position{0, 9};
+        auto result = workspace.hover(params, nullptr);
+        return result ? result->contents.value : "";
+    };
+
+    CHECK_EQ(hover("./define/described.luau"), "`./define/described.luau`" + kDocumentationBreaker + "Defines `Foo`.\n");
+    CHECK_EQ(hover("./../define/plain.luau"), "`./define/plain.luau`");
+    CHECK_EQ(hover("./define/broken.luau"), "`./define/broken.luau`" + kDocumentationBreaker + "Broken.\n");
+    CHECK_EQ(hover("./define/types.d.luau"), "`./define/types.d.luau`");
+    CHECK_EQ(hover("./define/missing.luau"), "");
+
+    client->coloredHover = true;
+    auto contents = hover("./define/described.luau");
+    client->coloredHover = false;
+    CHECK_NE(contents.find("<span style=\"color:var(--luau-link);\">./define/described.luau</span>"), std::string::npos);
+    CHECK_NE(contents.find("<span style=\"color:var(--luau-type);\">Foo</span>"), std::string::npos);
+}
+
+TEST_CASE_FIXTURE(Fixture, "script_paths_in_colored_hovers_are_links")
+{
+    auto [source, marker] = sourceWithMarker("--- See `./define/define.luau`.\nlocal function r|un() end\n");
     lsp::HoverParams params;
     params.textDocument = lsp::TextDocumentIdentifier{newDocument("main.luau", source)};
     params.position = marker;
@@ -1683,7 +1725,7 @@ TEST_CASE_FIXTURE(Fixture, "script_paths_in_colored_hovers_are_strings")
     client->coloredHover = false;
     REQUIRE(result);
     CAPTURE(result->contents.value);
-    CHECK_NE(result->contents.value.find("<code><span style=\"color:var(--luau-string);\">define/define.luau</span></code>"), std::string::npos);
+    CHECK_NE(result->contents.value.find("<code><span style=\"color:var(--luau-link);\">./define/define.luau</span></code>"), std::string::npos);
 }
 
 TEST_CASE_FIXTURE(Fixture, "html_in_comments_cannot_pose_as_code_in_colored_hovers")
@@ -2354,8 +2396,8 @@ local x = 1
     REQUIRE(result);
     CAPTURE(result->contents.value);
     CHECK_NE(result->contents.value.find("--!strict"), std::string::npos);
-    CHECK_NE(result->contents.value.find("Checks the types of everything"), std::string::npos);
-    CHECK_EQ(result->contents.value.find("machine code"), std::string::npos);
+    CHECK_NE(result->contents.value.find("https://luau.org/types/#--strict"), std::string::npos);
+    CHECK_EQ(result->contents.value.find("https://luau.org/attributes/#native"), std::string::npos);
     CHECK_EQ(result->contents.value.find("Ignored here"), std::string::npos);
 }
 
@@ -2392,7 +2434,7 @@ TEST_CASE_FIXTURE(Fixture, "hovering_a_directive_below_code_says_that_it_is_igno
     auto result = workspace.hover(params, nullptr);
     REQUIRE(result);
     CAPTURE(result->contents.value);
-    CHECK_NE(result->contents.value.find("machine code"), std::string::npos);
+    CHECK_NE(result->contents.value.find("https://luau.org/attributes/#native"), std::string::npos);
     CHECK_NE(result->contents.value.find("Ignored here"), std::string::npos);
 }
 

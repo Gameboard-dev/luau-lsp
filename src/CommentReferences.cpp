@@ -22,11 +22,13 @@ static bool isIdentifier(std::string_view text)
                });
 }
 
-/// Whether text is the name or path of a script, such as `server.luau` or `define/define.luau`
+/// Whether text is the path of a script, such as `./server.luau` or `./define/define.luau`
 static bool isScriptPath(std::string_view text)
 {
+    constexpr std::string_view kStart = "./";
     constexpr std::string_view kExtension = ".luau";
-    if (text.size() <= kExtension.size() || text.substr(text.size() - kExtension.size()) != kExtension)
+    if (text.size() <= kStart.size() + kExtension.size() || text.substr(0, kStart.size()) != kStart ||
+        text.substr(text.size() - kExtension.size()) != kExtension)
         return false;
     return text[text.size() - kExtension.size() - 1] != '/' && std::all_of(text.begin(), text.end(),
                                                                   [](unsigned char c)
@@ -65,9 +67,15 @@ static void findReferencesInLine(std::string_view line, unsigned int lineNumber,
         if (tickCount == 1)
         {
             std::string content{line.substr(contentBegin, contentEnd - contentBegin)};
-            const bool isFile = isScriptPath(content);
             const Luau::Location location{Luau::Position{lineNumber, static_cast<unsigned int>(contentBegin)},
                 Luau::Position{lineNumber, static_cast<unsigned int>(contentEnd)}};
+
+            if (isScriptPath(content))
+            {
+                result.emplace_back(CommentReference{std::nullopt, {}, "", /* isMethod= */ false, /* isFile= */ true, location});
+                position = closeEnd;
+                continue;
+            }
 
             // Only the last name can be a method
             auto separator = content.find_last_of(".:");
@@ -84,12 +92,10 @@ static void findReferencesInLine(std::string_view line, unsigned int lineNumber,
                     parts.size() <= 2 ? std::vector<std::string>{} : std::vector<std::string>(parts.begin() + 1, parts.end() - 1),
                     std::string(parts.back()),
                     isMethod,
-                    isFile,
+                    /* isFile= */ false,
                     location,
                 });
             }
-            else if (isFile)
-                result.emplace_back(CommentReference{std::nullopt, {}, "", /* isMethod= */ false, isFile, location});
         }
 
         position = closeEnd;
