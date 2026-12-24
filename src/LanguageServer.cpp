@@ -250,7 +250,7 @@ void LanguageServer::onRequest(const id_type& id, const std::string& method, std
     {
         ASSERT_PARAMS(baseParams, "textDocument/references")
         auto params = baseParams->get<lsp::ReferenceParams>();
-        auto workspace = findWorkspace(params.textDocument.uri);
+        auto workspace = findWorkspaceForLookup(params.textDocument.uri);
         response = workspace->references(params, cancellationToken);
     }
     else if (method == "textDocument/rename")

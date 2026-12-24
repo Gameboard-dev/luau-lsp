@@ -1,5 +1,6 @@
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <sstream>
 
 #include "Luau/ToString.h"
@@ -19,6 +20,25 @@ const Uri& getStandardLibraryUri()
         return error ? Uri{} : Uri::file((directory / "brickadia-luau" / "LuauStandardLibrary.d.luau").u8string());
     }();
     return uri;
+}
+
+static const std::map<std::string, const char*> kBuiltinTypes{
+    {"any", "Any value, without type checking. Everything can be done with it, even if it fails when the script runs."},
+    {"boolean", "Either `true` or `false`."},
+    {"buffer", "A block of memory with a fixed size, for binary data. Its functions are in the `buffer` library."},
+    {"integer", "A signed 64-bit whole number, which is separate from `number`. Its functions are in the `integer` library."},
+    {"never", "No value at all. A function that returns `never` doesn't return, such as `error`."},
+    {"nil", "The absence of a value. A type that ends in `?` also allows `nil`."},
+    {"number", "A 64-bit floating-point number. Whole numbers are exact up to 2^53. The `math` library has functions for it."},
+    {"string", "Text, or any other sequence of bytes. Its functions are in the `string` library, and can be called on the text itself."},
+    {"thread", "A coroutine, which can pause and continue later. Its functions are in the `coroutine` library."},
+    {"unknown", "Any value, like `any`, but it has to be checked before it can be used."},
+};
+
+std::optional<std::string> getBuiltinTypeDocumentation(const std::string& name)
+{
+    auto it = kBuiltinTypes.find(name);
+    return it == kBuiltinTypes.end() ? std::nullopt : std::optional<std::string>(it->second);
 }
 
 namespace
@@ -122,7 +142,7 @@ struct DeclarationWriter
 
 std::vector<lsp::Location> WorkspaceFolder::gotoStandardLibrary(const std::optional<Luau::DocumentationSymbol>& documentationSymbol)
 {
-    if (!documentationSymbol || !Luau::startsWith(*documentationSymbol, kLuauGlobal))
+    if (!documentationSymbol || !Luau::startsWith(*documentationSymbol, "@luau/"))
         return {};
 
     const auto& uri = getStandardLibraryUri();
@@ -139,6 +159,14 @@ std::vector<lsp::Location> WorkspaceFolder::gotoStandardLibrary(const std::optio
         DeclarationWriter writer{*this};
         writer.writeLine("-- The parts of Luau's standard library that this project can use.");
         writer.writeLine("-- The language server writes this file so that they can be looked up. Editing it changes nothing.");
+        for (const auto& [name, documentation] : kBuiltinTypes)
+        {
+            if (!frontend.globals.globalScope->lookupType(name))
+                continue;
+            writer.writeLine("");
+            writer.writeComment("", documentation);
+            writer.writeDeclaration(kBuiltinTypeSymbol + name, "type ", name, "");
+        }
         for (const auto& [name, type] : globals)
             writer.writeGlobal(name, type);
         standardLibraryLocations = std::move(writer.locations);

@@ -1,8 +1,11 @@
-// Hover and go to definition inside a definitions file.
+// Hover, go to definition and find references inside a definitions file.
 // Such a file is loaded as declarations and not checked like a script, so its names are looked up in the loaded declarations.
+
+#include <algorithm>
 
 #include "LSP/CommentReferences.hpp"
 #include "LSP/DocumentationParser.hpp"
+#include "LSP/LuauExt.hpp"
 #include "LSP/Workspace.hpp"
 
 namespace
@@ -80,6 +83,9 @@ struct FindDefinitionsName : public Luau::AstVisitor
     bool visit(Luau::AstStatDeclareFunction* stat) override
     {
         find(stat->name, stat->nameLocation, /* isType: */ false);
+        for (size_t i = 0; i < stat->paramNames.size && i < stat->params.types.size; ++i)
+            findMember(stat->paramNames.data[i].first, stat->paramNames.data[i].second,
+                {stat->paramNames.data[i].second.begin, stat->params.types.data[i]->location.end}, Luau::AstTableAccess::ReadWrite);
         return stat->location.containsClosed(position);
     }
 
@@ -97,6 +103,15 @@ struct FindDefinitionsName : public Luau::AstVisitor
     {
         if (!type->prefix)
             find(type->name, type->nameLocation, /* isType: */ true);
+        return true;
+    }
+
+    bool visit(Luau::AstTypeFunction* type) override
+    {
+        for (size_t i = 0; i < type->argNames.size && i < type->argTypes.types.size; ++i)
+            if (const auto& argument = type->argNames.data[i])
+                findMember(argument->first, argument->second, {argument->second.begin, type->argTypes.types.data[i]->location.end},
+                    Luau::AstTableAccess::ReadWrite);
         return true;
     }
 
@@ -192,7 +207,7 @@ std::optional<lsp::Hover> WorkspaceFolder::hoverDefinitionsFile(const lsp::Hover
         if (name->memberAccess != Luau::AstTableAccess::ReadWrite)
             contents = name->memberAccess == Luau::AstTableAccess::Read ? "read " : "write ";
         contents += getText(file->textDocument, *name->member);
-        documentation = printMoonwaveDocumentation(getComments(packageName, name->memberName));
+        documentation = printMoonwaveDocumentation(getComments(packageName, *name->member));
     }
     else if (auto declared = findDeclaration(getDefinitionsEnvironment(packageName), name->name, name->isType))
     {
@@ -214,8 +229,10 @@ std::optional<lsp::Hover> WorkspaceFolder::hoverDefinitionsFile(const lsp::Hover
         documentation = printMoonwaveDocumentation(getComments(declared->packageName, declared->nameLocation));
     }
     else if (name->isType && frontend.globals.globalScope->lookupType(name->name))
-        // Built into Luau, such as `string`
+    {
         contents = "type " + name->name;
+        documentation = getBuiltinTypeDocumentation(name->name).value_or("");
+    }
     else
         return std::nullopt;
 
@@ -239,5 +256,143 @@ lsp::DefinitionResult WorkspaceFolder::gotoDefinitionInDefinitionsFile(const lsp
         return resolveModuleLocation(packageName, name->memberName, params.textDocument.uri);
     if (auto declared = findDeclaration(getDefinitionsEnvironment(packageName), name->name, name->isType))
         return resolveModuleLocation(declared->packageName, declared->nameLocation, params.textDocument.uri);
-    return {};
+    return name->isType ? gotoStandardLibrary(kBuiltinTypeSymbol + name->name) : std::vector<lsp::Location>{};
+}
+
+namespace
+{
+/// Finds where a type is named in a definitions file or a script
+struct FindTypeUses : public Luau::AstVisitor
+{
+    const std::string& name;
+    const TextDocument* document;
+    std::vector<Luau::Location> locations;
+
+    FindTypeUses(const std::string& name, const TextDocument* document = nullptr)
+        : name(name)
+        , document(document)
+    {
+    }
+
+    bool visit(Luau::AstStatDeclareExternType* stat) override
+    {
+        // The AST has no location for the name of the parent
+        if (document && stat->superName && *stat->superName == name.c_str())
+        {
+            const std::string keyword = " extends ";
+            const auto line = document->getLine(stat->location.begin.line);
+            if (auto column = line.find(keyword + name); column != std::string::npos)
+            {
+                const auto begin = static_cast<unsigned int>(column + keyword.size());
+                locations.push_back({{stat->location.begin.line, begin}, {stat->location.begin.line, begin + static_cast<unsigned int>(name.size())}});
+            }
+        }
+        return true;
+    }
+
+    bool visit(Luau::AstType*) override
+    {
+        return true;
+    }
+
+    bool visit(Luau::AstTypePack*) override
+    {
+        return true;
+    }
+
+    bool visit(Luau::AstTypeReference* type) override
+    {
+        if (!type->prefix && type->name == name.c_str())
+            locations.push_back(type->nameLocation);
+        return true;
+    }
+};
+} // namespace
+
+lsp::ReferenceResult WorkspaceFolder::findReferencesOfDefinition(const lsp::ReferenceParams& params, const LSPCancellationToken& cancellationToken)
+{
+    std::string packageName;
+    auto file = findDefinitionsFile(params.textDocument.uri, &packageName);
+    if (!file)
+        return std::nullopt;
+
+    auto name = findDefinitionsName(file->sourceModule, file->textDocument, file->textDocument.convertPosition(params.position));
+    if (!name)
+        return std::nullopt;
+
+    const auto environment = getDefinitionsEnvironment(packageName);
+    std::vector<lsp::Location> result;
+    auto add = [&](const Luau::ModuleName& moduleName, const Luau::Location& location)
+    {
+        for (auto& converted : resolveModuleLocation(moduleName, location, params.textDocument.uri))
+            if (std::find(result.begin(), result.end(), converted) == result.end())
+                result.push_back(std::move(converted));
+    };
+
+    if (params.context.includeDeclaration)
+    {
+        if (name->member)
+            add(packageName, name->memberName);
+        else if (auto declared = findDeclaration(environment, name->name, name->isType))
+            add(declared->packageName, declared->nameLocation);
+    }
+
+    if (name->isType)
+    {
+        for (const auto& [otherName, state] : definitionsFileState)
+        {
+            if (!state.sourceModule.root || !isSameEnvironment(environment, getDefinitionsEnvironment(otherName)) || state.textDocument.uri().scheme != "file")
+                continue;
+            FindTypeUses finder{name->name, &state.textDocument};
+            state.sourceModule.root->visit(&finder);
+            for (const auto& location : finder.locations)
+                add(otherName, location);
+        }
+    }
+
+    // Checking a module can add others
+    std::vector<Luau::ModuleName> moduleNames;
+    for (const auto& [moduleName, _] : frontend.sourceNodes)
+        if (isSameEnvironment(environment, fileResolver.getEnvironmentForModule(moduleName)))
+            moduleNames.push_back(moduleName);
+
+    for (const auto& moduleName : moduleNames)
+    {
+        checkStrict(moduleName, cancellationToken);
+        throwIfCancelled(cancellationToken);
+        auto sourceModule = frontend.getSourceModule(moduleName);
+        auto module = getModule(moduleName, /* forAutocomplete: */ true);
+        if (!sourceModule || !sourceModule->root || !module)
+            continue;
+
+        if (name->isType)
+        {
+            // A script can have its own type of the same name
+            if (lookupTypeLocation(*module->getModuleScope(), name->name))
+                continue;
+            FindTypeUses finder{name->name};
+            sourceModule->root->visit(&finder);
+            for (const auto& location : finder.locations)
+                add(moduleName, location);
+            continue;
+        }
+
+        for (const auto [expr, _] : module->astTypes)
+        {
+            if (auto global = expr->as<Luau::AstExprGlobal>(); global && !name->member && global->name == name->name.c_str())
+                add(moduleName, global->location);
+
+            auto index = expr->as<Luau::AstExprIndexName>();
+            if (!index || !name->member || index->index != name->name.c_str())
+                continue;
+            auto parent = module->astTypes.find(index->expr);
+            if (!parent)
+                continue;
+            for (const auto& lookup : lookupProp(Luau::follow(*parent), name->name))
+                if (lookup.property.location && Luau::getDefinitionModuleName(lookup.baseTableTy) == packageName &&
+                    (name->member->contains(lookup.property.location->begin) || lookup.property.location->contains(name->memberName.begin)))
+                    add(moduleName, index->indexLocation);
+        }
+    }
+    return result;
 }

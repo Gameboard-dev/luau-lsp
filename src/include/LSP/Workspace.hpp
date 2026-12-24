@@ -37,6 +37,13 @@ struct ResolvedCommentValue;
 /// Where the declarations of the standard library are written
 const Uri& getStandardLibraryUri();
 
+/// Starts the symbols of types that are built into Luau, such as `string`, in that file
+const std::string kBuiltinTypeSymbol = "@luau/type/";
+std::optional<std::string> getBuiltinTypeDocumentation(const std::string& name);
+
+/// Whether scripts of one environment can use the definitions of the other. Each separate environment has its own definitions.
+bool isSameEnvironment(const std::optional<std::string>& a, const std::optional<std::string>& b);
+
 class WorkspaceFolder
 {
 public:
@@ -220,6 +227,7 @@ public:
     const DefinitionsFileState* findDefinitionsFile(const Uri& uri, std::string* packageName = nullptr) const;
     std::optional<lsp::Hover> hoverDefinitionsFile(const lsp::HoverParams& params);
     lsp::DefinitionResult gotoDefinitionInDefinitionsFile(const lsp::DefinitionParams& params);
+    lsp::ReferenceResult findReferencesOfDefinition(const lsp::ReferenceParams& params, const LSPCancellationToken& cancellationToken);
 
     struct Declaration
     {

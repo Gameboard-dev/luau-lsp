@@ -118,8 +118,7 @@ std::optional<std::string> WorkspaceFolder::getDefinitionsEnvironment(const std:
     return std::nullopt;
 }
 
-/// Each environment has its own definitions, and the same name can be declared in several of them
-static bool isSameEnvironment(const std::optional<std::string>& a, const std::optional<std::string>& b)
+bool isSameEnvironment(const std::optional<std::string>& a, const std::optional<std::string>& b)
 {
     auto isSeparate = [](const std::optional<std::string>& environment)
     {
@@ -158,7 +157,7 @@ std::vector<lsp::Location> WorkspaceFolder::findDeclaredLocations(const TextDocu
 
     if (auto declared = findDeclaration(environment, name, isType))
         return resolveModuleLocation(declared->packageName, declared->nameLocation, textDocument.uri());
-    return {};
+    return isType ? gotoStandardLibrary(kBuiltinTypeSymbol + name) : std::vector<lsp::Location>{};
 }
 
 std::vector<lsp::Location> WorkspaceFolder::resolveModuleLocation(

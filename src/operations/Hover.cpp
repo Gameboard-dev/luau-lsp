@@ -869,6 +869,9 @@ std::optional<lsp::Hover> WorkspaceFolder::computeHover(const lsp::HoverParams& 
         documentation = printLocationDocumentation();
     if (documentation.empty())
         documentation = printMoonwaveDocumentation({}, findFunctionDetails(*type));
+    if (auto reference = node->as<Luau::AstTypeReference>(); documentation.empty() && reference && !reference->prefix)
+        if (frontend.globals.globalScope->lookupType(reference->name.value) && !lookupTypeLocation(*scope, reference->name.value))
+            documentation = getBuiltinTypeDocumentation(reference->name.value).value_or("");
 
     if (!documentation.empty())
     {

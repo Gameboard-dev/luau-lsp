@@ -2398,6 +2398,7 @@ end
 --- Has a position. See `Object`.
 declare extern type Entity extends Object with
     read owner: Object?
+    --- Moves it.
     function Move(self, to: Offset): Entity
 end
 --- A distance.
@@ -2430,12 +2431,14 @@ declare Game: { read first: Entity }
         CHECK_NE(hover->contents.value.find(documentation), std::string::npos);
 
         auto definition = f.workspace->gotoDefinition(lsp::DefinitionParams{lsp::TextDocumentIdentifier{uri}, position}, nullptr);
-        if (declaration.empty())
+        REQUIRE_EQ(definition.size(), 1);
+        if (definition[0].uri == getStandardLibraryUri())
         {
-            CHECK(definition.empty());
+            auto text = Luau::FileUtils::readFile(definition[0].uri.fsPath());
+            REQUIRE(text);
+            CHECK_EQ(Luau::split(*text, '\n').at(definition[0].range.start.line), declaration);
             return;
         }
-        REQUIRE_EQ(definition.size(), 1);
         CHECK_EQ(lines.at(definition[0].range.start.line), declaration);
     };
 
@@ -2446,13 +2449,61 @@ declare Game: { read first: Entity }
     check("--- Has a position. See `Obj|ect`.", "type Object", "The root of everything.", object);
     check("    read owner: Obj|ect?", "type Object", "The root of everything.", object);
     check("    read al|ive: boolean", "read alive: boolean", "Whether it exists.", "    read alive: boolean");
-    check("    read alive: bool|ean", "type boolean", "", "");
+    check("    read alive: bool|ean", "type boolean", "Either `true` or `false`.", "type boolean");
+    check("    function Move(self, t|o: Offset): Entity", "to: Offset", "", "    function Move(self, to: Offset): Entity");
     check("    function Move(self, to: Off|set): Entity", "export type Offset = number", "A distance.", "export type Offset = number");
-    check("    function Mo|ve(self, to: Offset): Entity", "function Move(self, to: Offset): Entity", "", "    function Move(self, to: Offset): Entity");
+    check("    function Mo|ve(self, to: Offset): Entity", "function Move(self, to: Offset): Entity", "Moves it.", "    function Move(self, to: Offset): Entity");
     check("declare function makeEntity(at: Offset): Box<Ent|ity>", "type Entity extends Object", "Has a position.", entity);
     check("declare function make|Entity(at: Offset): Box<Entity>", "declare function makeEntity(at: Offset): Box<Entity>", "Makes one.",
         "declare function makeEntity(at: Offset): Box<Entity>");
     check("declare Game: { read first: Ent|ity }", "type Entity extends Object", "Has a position.", entity);
+}
+
+TEST_CASE("references_of_names_in_a_definitions_file_include_scripts")
+{
+    BrickadiaContentFixture f("mymod", ".types", R"(
+declare extern type Object with end
+declare extern type Entity extends Object with
+    read owner: Object?
+    function Move(self): Entity
+end
+declare extern type Other extends Object with
+    function Move(self): Other
+end
+declare function makeEntity(): Entity
+)");
+    const Uri uri = Uri::file(f.tempDir.path() + "/.types/Brickadia.d.luau");
+    const Uri script = f.openDoc("server/a.luau", R"(
+local entity: Entity = makeEntity()
+entity:Move()
+print(entity.owner)
+local function other(x: Other) x:Move() end
+)");
+    f.workspace->frontend.parse(f.workspace->fileResolver.getModuleName(script));
+
+    // Expects the lines of the references in the definitions file, and in the script
+    auto check = [&](size_t line, size_t column, std::vector<size_t> inDefinitions, std::vector<size_t> inScript)
+    {
+        lsp::ReferenceParams params;
+        params.textDocument = lsp::TextDocumentIdentifier{uri};
+        params.position = lsp::Position{line, column};
+        params.context.includeDeclaration = true;
+        auto result = f.workspace->references(params, nullptr);
+        REQUIRE(result);
+        std::vector<size_t> definitions, scripts;
+        for (const auto& location : *result)
+            (location.uri == script ? scripts : definitions).push_back(location.range.start.line);
+        std::sort(definitions.begin(), definitions.end());
+        std::sort(scripts.begin(), scripts.end());
+        CHECK_EQ(definitions, inDefinitions);
+        CHECK_EQ(scripts, inScript);
+    };
+
+    check(2, 21, {2, 4, 9}, {1});    // Entity
+    check(2, 36, {1, 2, 3, 6}, {});  // Object
+    check(4, 14, {4}, {2});          // Entity.Move, but not Other.Move
+    check(3, 10, {3}, {3});          // Entity.owner
+    check(9, 18, {9}, {1});          // makeEntity
 }
 
 TEST_CASE("go_to_definition_of_a_type_uses_the_definitions_of_the_environment")
