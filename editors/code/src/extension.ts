@@ -36,6 +36,7 @@ let warnedUpstreamConflict = false;
 
 const FFLAG_KINDS = ["FFlag", "FInt", "DFFlag", "DFInt"];
 const UPSTREAM_EXTENSION_ID = "JohnnyMorganz.luau-lsp";
+const OFFICIAL_EXTENSION_ID = "brickadia.brickadia-luau";
 const SUPPRESS_CONFLICT_KEY = "brickadia-luau.suppressUpstreamConflictWarning";
 
 // Commands the server may ask the client to run through `$/command`.
@@ -469,6 +470,25 @@ const startLanguageServer = async (context: vscode.ExtensionContext) => {
 };
 
 export async function activate(context: vscode.ExtensionContext) {
+  // Both have the same commands and settings, so only one of them can run
+  if (vscode.extensions.getExtension(OFFICIAL_EXTENSION_ID)) {
+    const show = "Show Extensions";
+    void vscode.window
+      .showWarningMessage(
+        "Brickadia Luau (Gameboard Fork) is off, because the official Brickadia Luau is also on. Disable or uninstall one of them, then reload the window.",
+        show,
+      )
+      .then((choice) => {
+        if (choice === show) {
+          void vscode.commands.executeCommand(
+            "workbench.extensions.search",
+            "@installed brickadia-luau",
+          );
+        }
+      });
+    return;
+  }
+
   console.log("Brickadia Luau activated");
 
   context.subscriptions.push(

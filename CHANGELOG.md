@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- VS Code: this fork now has its own name, publisher and ID (`gameboard-dev.brickadia-luau-fork`), and stays off while the official extension is on
+
 ## [1.71.0] - 2026-12-13
 
 ### Added

@@ -57,12 +57,14 @@ jobs:
         run: |
           cmake --build build --config Release --target Luau.LanguageServer.CLI Luau.LanguageServer.Test --parallel 4
 
-      - name: Run Brickadia tests
+      - name: Run tests
         shell: pwsh
         run: |
-          & "${{ matrix.test_binary }}" --test-suite=BrickadiaContent
-          & "${{ matrix.test_binary }}" --test-suite=ContentEnvironment
-          & "${{ matrix.test_binary }}" --test-suite=LanguageServer
+          # PowerShell only fails for the last command by itself
+          & "${{ matrix.test_binary }}"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "${{ matrix.test_binary }}" --new-solver
+          exit $LASTEXITCODE
 
       - name: Pack VSIX
         shell: pwsh
@@ -105,13 +107,15 @@ jobs:
         run: |
           gh release create "$TAG_NAME" artifacts/* \
             --repo "$GITHUB_REPOSITORY" \
-            --title "$TAG_NAME" \
+            --title "Brickadia Luau (Gameboard Fork) $TAG_NAME" \
+            --notes "Unofficial fork, not made or supported by Brickadia. The official version is at https://github.com/Brickadia/luau-lsp." \
             --generate-notes
 
   publish-marketplace:
     name: Publish to VS Code Marketplace
     needs: build
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    # Forks can't publish the official extension
+    if: github.repository == 'Brickadia/luau-lsp' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     environment: release
     permissions:

@@ -1,20 +1,20 @@
 {
-  "name": "brickadia-luau",
-  "displayName": "Brickadia Luau",
-  "description": "Luau language support for Brickadia mods and terrain scripts.",
-  "author": "Brickadia",
-  "publisher": "brickadia",
+  "name": "brickadia-luau-fork",
+  "displayName": "Brickadia Luau (Gameboard Fork)",
+  "description": "Unofficial fork of Brickadia Luau: Luau language support for Brickadia mods and terrain scripts.",
+  "author": "Gameboard",
+  "publisher": "gameboard-dev",
   "license": "MIT",
   "icon": "assets/icon.png",
-  "homepage": "https://github.com/Brickadia/luau-lsp",
+  "homepage": "https://github.com/Gameboard-dev/luau-lsp",
   "repository": {
     "type": "git",
-    "url": "https://github.com/Brickadia/luau-lsp"
+    "url": "https://github.com/Gameboard-dev/luau-lsp"
   },
   "bugs": {
-    "url": "https://github.com/Brickadia/luau-lsp/issues"
+    "url": "https://github.com/Gameboard-dev/luau-lsp/issues"
   },
-  "version": "0.1.4",
+  "version": "0.2.4",
   "engines": {
     "vscode": "^1.82.0"
   },
