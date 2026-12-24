@@ -216,6 +216,22 @@ public:
     std::optional<lsp::Hover> hover(const lsp::HoverParams& params, const LSPCancellationToken& cancellationToken);
     std::optional<lsp::Hover> computeHover(const lsp::HoverParams& params, const LSPCancellationToken& cancellationToken);
 
+    /// Finds the state of a file if it was loaded as definitions. Such a file can't be looked up like a script.
+    const DefinitionsFileState* findDefinitionsFile(const Uri& uri, std::string* packageName = nullptr) const;
+    std::optional<lsp::Hover> hoverDefinitionsFile(const lsp::HoverParams& params);
+    lsp::DefinitionResult gotoDefinitionInDefinitionsFile(const lsp::DefinitionParams& params);
+
+    struct Declaration
+    {
+        std::string packageName;
+        Luau::AstStat* stat;
+        Luau::Location nameLocation;
+    };
+    /// The environment of the scripts that a definitions file is for
+    std::optional<std::string> getDefinitionsEnvironment(const std::string& packageName) const;
+    /// Finds what declares a type or a global in the definitions files of an environment
+    std::optional<Declaration> findDeclaration(const std::optional<std::string>& environment, const std::string& name, bool isType) const;
+
     std::optional<lsp::SignatureHelp> signatureHelp(const lsp::SignatureHelpParams& params, const LSPCancellationToken& cancellationToken);
 
     std::optional<lsp::Hover> hoverInComment(const Luau::ModuleName& moduleName, const Luau::SourceModule& sourceModule,

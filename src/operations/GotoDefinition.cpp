@@ -107,43 +107,57 @@ static lsp::Location toLspLocation(const TextDocument& document, const Luau::Loc
     return lsp::Location{document.uri(), lsp::Range{document.convertPosition(location.begin), document.convertPosition(location.end)}};
 }
 
-std::vector<lsp::Location> WorkspaceFolder::findDeclaredLocations(const TextDocument& textDocument, const std::string& name, bool isType)
+std::optional<std::string> WorkspaceFolder::getDefinitionsEnvironment(const std::string& packageName) const
 {
-    const auto environment = fileResolver.getEnvironmentForModule(fileResolver.getModuleName(textDocument.uri()));
-    const bool isContent = environment == ContentEnvironment;
-    const bool isTerrain = environment == TerrainEnvironment;
+    if (packageName == "@LSPPlugin")
+        return "LSPPlugin";
+    if (resolvedContentDefinitionsFiles.count(packageName))
+        return ContentEnvironment;
+    if (resolvedTerrainDefinitionsFiles.count(packageName))
+        return TerrainEnvironment;
+    return std::nullopt;
+}
 
-    // Each environment has its own definitions, and the same name can be declared in several of them
-    auto isAvailable = [&](const std::string& packageName)
+/// Each environment has its own definitions, and the same name can be declared in several of them
+static bool isSameEnvironment(const std::optional<std::string>& a, const std::optional<std::string>& b)
+{
+    auto isSeparate = [](const std::optional<std::string>& environment)
     {
-        if (packageName == "@LSPPlugin")
-            return environment == "LSPPlugin";
-        if (resolvedContentDefinitionsFiles.count(packageName))
-            return isContent;
-        if (resolvedTerrainDefinitionsFiles.count(packageName))
-            return isTerrain;
-        return !isContent && !isTerrain && environment != "LSPPlugin";
+        return environment == ContentEnvironment || environment == TerrainEnvironment || environment == "LSPPlugin";
     };
+    return isSeparate(a) || isSeparate(b) ? a == b : true;
+}
 
-    if (isType && isAvailable(RuntimeOverlayPackage))
-    {
-        if (auto locations = brickadiaContent.gotoRuntimeOverlayType(*this, name, textDocument.uri()); !locations.empty())
-            return locations;
-    }
-
+std::optional<WorkspaceFolder::Declaration> WorkspaceFolder::findDeclaration(
+    const std::optional<std::string>& environment, const std::string& name, bool isType) const
+{
     for (const auto& [packageName, state] : definitionsFileState)
     {
-        if (packageName == RuntimeOverlayPackage || !isAvailable(packageName) || !state.sourceModule.root)
+        if (packageName == RuntimeOverlayPackage || !state.sourceModule.root || !isSameEnvironment(environment, getDefinitionsEnvironment(packageName)))
             continue;
 
         for (auto stat : state.sourceModule.root->body)
         {
             auto declared = getDeclaredName(stat);
             if (declared && declared->isType == isType && declared->name == name)
-                return resolveModuleLocation(packageName, declared->location, textDocument.uri());
+                return Declaration{packageName, stat, declared->location};
         }
     }
+    return std::nullopt;
+}
 
+std::vector<lsp::Location> WorkspaceFolder::findDeclaredLocations(const TextDocument& textDocument, const std::string& name, bool isType)
+{
+    const auto environment = fileResolver.getEnvironmentForModule(fileResolver.getModuleName(textDocument.uri()));
+
+    if (isType && isSameEnvironment(environment, std::nullopt))
+    {
+        if (auto locations = brickadiaContent.gotoRuntimeOverlayType(*this, name, textDocument.uri()); !locations.empty())
+            return locations;
+    }
+
+    if (auto declared = findDeclaration(environment, name, isType))
+        return resolveModuleLocation(declared->packageName, declared->nameLocation, textDocument.uri());
     return {};
 }
 
@@ -202,6 +216,9 @@ std::vector<lsp::Location> WorkspaceFolder::findTypeReferenceLocations(
 
 lsp::DefinitionResult WorkspaceFolder::gotoDefinition(const lsp::DefinitionParams& params, const LSPCancellationToken& cancellationToken)
 {
+    if (findDefinitionsFile(params.textDocument.uri))
+        return gotoDefinitionInDefinitionsFile(params);
+
     lsp::DefinitionResult result{};
 
     auto moduleName = fileResolver.getModuleName(params.textDocument.uri);

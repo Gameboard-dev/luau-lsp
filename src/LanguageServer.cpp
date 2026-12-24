@@ -87,6 +87,18 @@ WorkspaceFolderPtr LanguageServer::findWorkspace(const lsp::DocumentUri& file, b
     return maybeInitialize(nullWorkspace);
 }
 
+WorkspaceFolderPtr LanguageServer::findWorkspaceForLookup(const lsp::DocumentUri& file)
+{
+    auto own = findWorkspace(file);
+    if (!endsWith(file.filename(), ".d.luau") || own->findDefinitionsFile(file))
+        return own;
+
+    for (auto& workspace : workspaceFolders)
+        if (findWorkspace(workspace->rootUri)->findDefinitionsFile(file))
+            return workspace;
+    return own;
+}
+
 lsp::ServerCapabilities LanguageServer::getServerCapabilities()
 {
     lsp::ServerCapabilities capabilities;
@@ -210,7 +222,7 @@ void LanguageServer::onRequest(const id_type& id, const std::string& method, std
     {
         ASSERT_PARAMS(baseParams, "textDocument/hover")
         auto params = baseParams->get<lsp::HoverParams>();
-        auto workspace = findWorkspace(params.textDocument.uri);
+        auto workspace = findWorkspaceForLookup(params.textDocument.uri);
         response = workspace->hover(params, cancellationToken);
     }
     else if (method == "textDocument/signatureHelp")
@@ -224,7 +236,7 @@ void LanguageServer::onRequest(const id_type& id, const std::string& method, std
     {
         ASSERT_PARAMS(baseParams, "textDocument/definition")
         auto params = baseParams->get<lsp::DefinitionParams>();
-        auto workspace = findWorkspace(params.textDocument.uri);
+        auto workspace = findWorkspaceForLookup(params.textDocument.uri);
         response = workspace->gotoDefinition(params, cancellationToken);
     }
     else if (method == "textDocument/typeDefinition")

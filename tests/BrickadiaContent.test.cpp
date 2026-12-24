@@ -2387,6 +2387,74 @@ declare Content: {
     check("local x: Brick|Type? = nil", "Brickadia.d.luau", "declare extern type BrickType");
 }
 
+TEST_CASE("names_inside_a_definitions_file_can_be_looked_up")
+{
+    const std::string runtimeDefs = R"(
+--- The root of everything.
+declare extern type Object with
+    --- Whether it exists.
+    read alive: boolean
+end
+--- Has a position. See `Object`.
+declare extern type Entity extends Object with
+    read owner: Object?
+    function Move(self, to: Offset): Entity
+end
+--- A distance.
+export type Offset = number
+export type Box<T> = { value: T }
+--- Makes one.
+declare function makeEntity(at: Offset): Box<Entity>
+declare Game: { read first: Entity }
+)";
+    BrickadiaContentFixture f("mymod", ".types", runtimeDefs);
+    const Uri uri = Uri::file(f.tempDir.path() + "/.types/Brickadia.d.luau");
+    const auto lines = Luau::split(runtimeDefs, '\n');
+
+    // Looks up the name at the pipe. Expects a line of its hover, its documentation, and the line that declares it.
+    auto check = [&](std::string lineWithPipe, const std::string& contents, const std::string& documentation, const std::string& declaration)
+    {
+        CAPTURE(lineWithPipe);
+        const size_t column = lineWithPipe.find('|');
+        lineWithPipe.erase(column, 1);
+        size_t line = 0;
+        while (line < lines.size() && lines[line] != lineWithPipe)
+            ++line;
+        REQUIRE_LT(line, lines.size());
+        const lsp::Position position{line, column};
+
+        auto hover = f.workspace->hover(lsp::HoverParams{lsp::TextDocumentIdentifier{uri}, position}, nullptr);
+        REQUIRE(hover);
+        CAPTURE(hover->contents.value);
+        CHECK_NE(hover->contents.value.find("\n" + contents + "\n"), std::string::npos);
+        CHECK_NE(hover->contents.value.find(documentation), std::string::npos);
+
+        auto definition = f.workspace->gotoDefinition(lsp::DefinitionParams{lsp::TextDocumentIdentifier{uri}, position}, nullptr);
+        if (declaration.empty())
+        {
+            CHECK(definition.empty());
+            return;
+        }
+        REQUIRE_EQ(definition.size(), 1);
+        CHECK_EQ(lines.at(definition[0].range.start.line), declaration);
+    };
+
+    const std::string object = "declare extern type Object with";
+    const std::string entity = "declare extern type Entity extends Object with";
+    check("declare extern type Entity extends Obj|ect with", "type Object", "The root of everything.", object);
+    check("declare extern type Ent|ity extends Object with", "type Entity extends Object", "Has a position.", entity);
+    check("--- Has a position. See `Obj|ect`.", "type Object", "The root of everything.", object);
+    check("    read owner: Obj|ect?", "type Object", "The root of everything.", object);
+    check("    read al|ive: boolean", "read alive: boolean", "Whether it exists.", "    read alive: boolean");
+    check("    read alive: bool|ean", "type boolean", "", "");
+    check("    function Move(self, to: Off|set): Entity", "export type Offset = number", "A distance.", "export type Offset = number");
+    check("    function Mo|ve(self, to: Offset): Entity", "function Move(self, to: Offset): Entity", "", "    function Move(self, to: Offset): Entity");
+    check("declare function makeEntity(at: Offset): Box<Ent|ity>", "type Entity extends Object", "Has a position.", entity);
+    check("declare function make|Entity(at: Offset): Box<Entity>", "declare function makeEntity(at: Offset): Box<Entity>", "Makes one.",
+        "declare function makeEntity(at: Offset): Box<Entity>");
+    check("declare Game: { read first: Ent|ity }", "type Entity extends Object", "Has a position.", entity);
+}
+
 TEST_CASE("go_to_definition_of_a_type_uses_the_definitions_of_the_environment")
 {
     BrickadiaContentFixture f("mymod", ".types", "export type OnlyInRuntime = number\n");
