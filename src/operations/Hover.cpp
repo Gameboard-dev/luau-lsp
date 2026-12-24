@@ -393,6 +393,7 @@ std::string WorkspaceFolder::hoverValueInComment(const Luau::ModuleName& moduleN
         types::ToStringNamedFunctionOpts funcOpts;
         funcOpts.hideTableKind = !config.hover.showTableKinds;
         funcOpts.multiline = config.hover.multilineFunctionDefinitions;
+        funcOpts.hideSelf = reference.isMethod;
         contents = types::toStringNamedFunction(module, ftv, name, resolved.scope, funcOpts);
     }
     else

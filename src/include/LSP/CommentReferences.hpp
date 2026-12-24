@@ -9,13 +9,15 @@
 
 class TextDocument;
 
-/// A name written in backticks inside a comment, such as `Foo`, `Module.Foo` or `Enum.Color.Red`
+/// A name written in backticks inside a comment, such as `Foo`, `Module.Foo`, `Enum.Color.Red` or `Foo:Method`
 struct CommentReference
 {
     std::optional<std::string> prefix;
     /// The names between the prefix and the last one, such as `Color` in `Enum.Color.Red`
     std::vector<std::string> path;
     std::string name;
+    /// Whether the last name comes after a colon instead of a dot
+    bool isMethod = false;
     /// The location of the whole name, without the backticks
     Luau::Location location;
 
@@ -34,9 +36,11 @@ struct ResolvedCommentType
 struct ResolvedCommentValue
 {
     Luau::ScopePtr scope;
-    /// The variable, or the one before the first dot if a property was named
+    /// The variable, or the one before the first dot if a property was named. Empty if that is a type.
     Luau::Symbol symbol;
     Luau::Binding binding;
+    /// Whether the name before the first dot is a type, as in `Foo:Method`
+    bool isTypeMember = false;
     /// The types of the names in the reference's path
     std::vector<Luau::TypeId> path;
     /// The property after the last dot. Holds several if the variable's type is a union, and none if there was no dot.
@@ -55,5 +59,5 @@ std::optional<CommentReference> findCommentReferenceAtPosition(
 /// as long as only one such type has that name.
 std::optional<ResolvedCommentType> resolveCommentType(const Luau::Module& module, const CommentReference& reference);
 
-/// Finds the variable visible from the comment, or its property. Types take priority, so look for those first.
+/// Finds the variable visible from the comment, or its property, or else the property of a type. Types take priority, so look for those first.
 std::optional<ResolvedCommentValue> resolveCommentValue(const Luau::Module& module, const CommentReference& reference);

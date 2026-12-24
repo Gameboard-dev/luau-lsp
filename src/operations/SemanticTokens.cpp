@@ -411,11 +411,16 @@ void addCommentTokens(
             continue;
 
         // The same colors as in code
-        const bool isBuiltin = !value->symbol.local;
+        const bool isBuiltin = !value->symbol.local && !value->isTypeMember;
         const auto first = reference.prefix.value_or(reference.name);
         auto parent = Luau::follow(value->binding.typeId);
         auto [type, modifiers] = inferBuiltinTokenType(first, parent);
-        if (!isBuiltin)
+        if (value->isTypeMember)
+        {
+            type = lsp::SemanticTokenTypes::Type;
+            modifiers = lsp::SemanticTokenModifiers::None;
+        }
+        else if (!isBuiltin)
         {
             type = inferTokenType(parent, lsp::SemanticTokenTypes::Variable);
             modifiers = type == lsp::SemanticTokenTypes::Variable && isConstantName(first) ? lsp::SemanticTokenModifiers::Readonly

@@ -2512,6 +2512,53 @@ declare Enum: { Color: { Red: Color, Blue: Color, [number]: Color? } }
         CHECK_EQ(tokens->data.at(part * 5 + 4), tokens->data.at((part + 3) * 5 + 4));
 }
 
+TEST_CASE("members_of_types_in_comments_are_resolved")
+{
+    // The function that creates a type has the same name as the type
+    BrickadiaContentFixture f("mymod", ".types", R"(
+declare extern type Order with
+    --- What it is for.
+    label: string
+    --- Adds an item.
+    function Add(self, item: string): number
+end
+declare function Order(): Order
+)");
+    f.tempDir.write_child("mymod/Meta/Bundle.json", R"({"type":"Mod","modId":"mymod","dependencies":[]})");
+    Uri uri = f.openDoc("mymod/server/main.luau", "-- `Order:Add` `Order.label` `Order:Missing` `Order:Add:Add` `:Add` `Order:`\nlocal order = Order()\n-- `order:Add`\n");
+
+    auto hover = [&](unsigned int line, unsigned int column)
+    {
+        lsp::HoverParams params;
+        params.textDocument = {uri};
+        params.position = {line, column};
+        auto result = f.workspace->hover(params, nullptr);
+        return result ? result->contents.value : "";
+    };
+    CHECK_NE(hover(0, 11).find("Order:Add(item: string): number"), std::string::npos);
+    CHECK_NE(hover(0, 11).find("Adds an item."), std::string::npos);
+    CHECK_NE(hover(0, 24).find("Order.label: string"), std::string::npos);
+    CHECK_NE(hover(0, 24).find("What it is for."), std::string::npos);
+    CHECK_EQ(hover(0, 40), "");
+    CHECK_EQ(hover(0, 56), "");
+    CHECK_NE(hover(2, 11).find("order:Add("), std::string::npos);
+
+    lsp::DefinitionParams definition;
+    definition.textDocument = {uri};
+    definition.position = {0, 11};
+    auto locations = f.workspace->gotoDefinition(definition, nullptr);
+    REQUIRE_EQ(locations.size(), 1);
+    CHECK_EQ(locations[0].range.start.line, 5);
+
+    auto tokens = f.workspace->semanticTokens(lsp::SemanticTokensParams{lsp::TextDocumentIdentifier{uri}}, nullptr);
+    REQUIRE(tokens);
+    REQUIRE_GE(tokens->data.size(), 20);
+    CHECK_EQ(tokens->data[3], static_cast<size_t>(lsp::SemanticTokenTypes::Type));
+    CHECK_EQ(tokens->data[8], static_cast<size_t>(lsp::SemanticTokenTypes::Method));
+    CHECK_EQ(tokens->data[13], static_cast<size_t>(lsp::SemanticTokenTypes::Type));
+    CHECK_EQ(tokens->data[18], static_cast<size_t>(lsp::SemanticTokenTypes::Property));
+}
+
 TEST_CASE("references_of_names_in_a_definitions_file_include_scripts")
 {
     BrickadiaContentFixture f("mymod", ".types", R"(

@@ -51,7 +51,13 @@ static void findReferencesInLine(std::string_view line, unsigned int lineNumber,
 
         if (tickCount == 1)
         {
-            auto content = line.substr(contentBegin, contentEnd - contentBegin);
+            std::string content{line.substr(contentBegin, contentEnd - contentBegin)};
+
+            // Only the last name can be a method
+            auto separator = content.find_last_of(".:");
+            const bool isMethod = separator != std::string::npos && content[separator] == ':';
+            if (isMethod)
+                content[separator] = '.';
             auto parts = Luau::split(content, '.');
 
             // Splitting leaves out an empty part at the end
@@ -61,6 +67,7 @@ static void findReferencesInLine(std::string_view line, unsigned int lineNumber,
                     parts.size() == 1 ? std::nullopt : std::make_optional(std::string(parts.front())),
                     parts.size() <= 2 ? std::vector<std::string>{} : std::vector<std::string>(parts.begin() + 1, parts.end() - 1),
                     std::string(parts.back()),
+                    isMethod,
                     Luau::Location{Luau::Position{lineNumber, static_cast<unsigned int>(contentBegin)},
                         Luau::Position{lineNumber, static_cast<unsigned int>(contentEnd)}},
                 });
@@ -112,13 +119,15 @@ std::string CommentReference::fullName() const
     std::string result = prefix ? *prefix + "." : "";
     for (const auto& part : path)
         result += part + ".";
+    if (isMethod)
+        result.back() = ':';
     return result + name;
 }
 
 std::optional<ResolvedCommentType> resolveCommentType(const Luau::Module& module, const CommentReference& reference)
 {
     // Types are at most inside a module
-    if (!reference.path.empty())
+    if (!reference.path.empty() || reference.isMethod)
         return std::nullopt;
 
     auto scope = Luau::findScopeAtPosition(module, reference.location.begin);
@@ -159,33 +168,45 @@ Luau::TypeId ResolvedCommentValue::type() const
     return Luau::follow(properties.empty() ? binding.typeId : *properties[0].property.readTy);
 }
 
+/// Finds the property that the reference names, starting from the type of its prefix
+static bool resolveProperties(ResolvedCommentValue& value, const CommentReference& reference)
+{
+    auto parent = Luau::follow(value.binding.typeId);
+    for (const auto& part : reference.path)
+    {
+        auto lookups = lookupProp(parent, part);
+        if (lookups.empty() || !lookups[0].property.readTy)
+            return false;
+        parent = Luau::follow(*lookups[0].property.readTy);
+        value.path.push_back(parent);
+    }
+    for (const auto& lookup : lookupProp(parent, reference.name))
+        if (lookup.property.readTy)
+            value.properties.push_back(lookup);
+    return !value.properties.empty();
+}
+
 std::optional<ResolvedCommentValue> resolveCommentValue(const Luau::Module& module, const CommentReference& reference)
 {
     auto scope = Luau::findScopeAtPosition(module, reference.location.begin);
     if (!scope)
         return std::nullopt;
 
-    auto binding = scope->linearSearchForBindingPair(reference.prefix.value_or(reference.name), /* traverseScopeChain= */ true);
-    if (!binding)
+    if (auto binding = scope->linearSearchForBindingPair(reference.prefix.value_or(reference.name), /* traverseScopeChain= */ true))
+    {
+        ResolvedCommentValue result{scope, binding->first, binding->second};
+        if (!reference.prefix || resolveProperties(result, reference))
+            return result;
+    }
+    if (!reference.prefix)
         return std::nullopt;
 
-    ResolvedCommentValue result{scope, binding->first, binding->second, {}, {}};
-    if (reference.prefix)
-    {
-        auto parent = Luau::follow(result.binding.typeId);
-        for (const auto& part : reference.path)
-        {
-            auto lookups = lookupProp(parent, part);
-            if (lookups.empty() || !lookups[0].property.readTy)
-                return std::nullopt;
-            parent = Luau::follow(*lookups[0].property.readTy);
-            result.path.push_back(parent);
-        }
-        for (const auto& lookup : lookupProp(parent, reference.name))
-            if (lookup.property.readTy)
-                result.properties.push_back(lookup);
-        if (result.properties.empty())
-            return std::nullopt;
-    }
+    // A type can have the same name as a variable, such as the function that creates it
+    auto type = resolveCommentType(module, CommentReference{std::nullopt, {}, *reference.prefix, /* isMethod= */ false, reference.location});
+    if (!type)
+        return std::nullopt;
+    ResolvedCommentValue result{scope, Luau::Symbol{}, Luau::Binding{type->typeFun.type}, /* isTypeMember= */ true};
+    if (!resolveProperties(result, reference))
+        return std::nullopt;
     return result;
 }
