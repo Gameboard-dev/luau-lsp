@@ -22,6 +22,8 @@ import {
   registerComputeCompilerRemarks,
 } from "./bytecode";
 
+import { HoverColors } from "./hoverColors";
+
 import { onTypeFormattingMiddleware } from "./onTypeFormattingMiddleware";
 
 import { registerViewInternalSource } from "./internalSource";
@@ -29,6 +31,7 @@ import { registerViewInternalSource } from "./internalSource";
 import * as utils from "./utils";
 
 let client: LanguageClient | undefined = undefined;
+let hoverColors: HoverColors;
 const clientDisposables: vscode.Disposable[] = [];
 let startInFlight: Promise<void> | undefined = undefined;
 let restartQueued = false;
@@ -415,10 +418,13 @@ const startLanguageServer = async (context: vscode.ExtensionContext) => {
     initializationOptions: {
       fflags,
       workspaceTrusted: vscode.workspace.isTrusted,
+      coloredHover: true,
     },
     errorHandler: new ClientErrorHandler(4),
     middleware: {
       provideOnTypeFormattingEdits: onTypeFormattingMiddleware,
+      provideHover: async (document, position, token, next) =>
+        hoverColors.apply(await next(document, position, token)),
     },
   };
 
@@ -470,6 +476,7 @@ const startLanguageServer = async (context: vscode.ExtensionContext) => {
 
 export async function activate(context: vscode.ExtensionContext) {
   console.log("Brickadia Luau activated");
+  hoverColors = new HoverColors(context);
 
   context.subscriptions.push(
     vscode.commands.registerCommand("brickadia-luau.reloadServer", async () => {

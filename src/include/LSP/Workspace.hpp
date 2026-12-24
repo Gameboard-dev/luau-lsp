@@ -191,6 +191,8 @@ public:
     std::optional<std::string> printDocumentationForSymbol(const Luau::DocumentationSymbol& symbol, bool includeParamsAndReturns = true) const;
     std::optional<std::string> printParameterDocumentationForSymbol(
         const Luau::DocumentationSymbol& symbol, size_t paramIndex, bool hasSelfArgName = false) const;
+    /// Where the comments shown in a hover were written, so that the names in them can be found from there. Only set during a hover.
+    std::vector<std::pair<Luau::ModuleName, Luau::Position>>* commentSources = nullptr;
     std::vector<std::string> getComments(const Luau::ModuleName& moduleName, const Luau::Location& node);
     /// The details of a function are found by following its code, so leave them out when many types are documented at once.
     std::optional<std::string> getDocumentationForType(const Luau::TypeId ty, bool includeFunctionDetails = false);
@@ -224,6 +226,9 @@ public:
     lsp::CodeAction codeActionResolve(const lsp::CodeAction& action, const LSPCancellationToken& cancellationToken);
 
     std::optional<lsp::Hover> hover(const lsp::HoverParams& params, const LSPCancellationToken& cancellationToken);
+    /// Finds the scopes that the names in a hover can come from: first those of the comments that it shows, then the hovered one
+    std::vector<Luau::ScopePtr> findHoverScopes(
+        const lsp::HoverParams& params, const std::vector<std::pair<Luau::ModuleName, Luau::Position>>& sources);
     std::optional<lsp::Hover> computeHover(const lsp::HoverParams& params, const LSPCancellationToken& cancellationToken);
 
     /// Finds the state of a file if it was loaded as definitions. Such a file can't be looked up like a script.

@@ -821,6 +821,8 @@ std::vector<std::string> WorkspaceFolder::getComments(const Luau::ModuleName& mo
     auto commentLocations = getCommentLocations(sourceModule, node);
     if (commentLocations.empty())
         return {};
+    if (commentSources)
+        commentSources->emplace_back(moduleName, commentLocations.front().location.begin);
 
     std::vector<std::string> comments{};
     for (auto& comment : commentLocations)

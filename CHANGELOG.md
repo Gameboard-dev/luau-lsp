@@ -14,6 +14,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Hovering a built-in type, such as `unknown`, now explains it
 - Hovering `error` now explains each level
 - Enums and their variants, such as `Enum.BrickMaterial.Plastic`, now have their own colors, in code and in comments
+- VS Code: names in backticks in the text of a hover now have the same colors as in code, taken from the active theme
 - Constants, such as `BASE_SIZE`, now have the same color in comments as in code
 - Globals from Brickadia's definitions, such as `Enum` and `Vector3i`, are now colored as built in
 - VS Code: pressing Enter in a `---` or `--` comment now continues it on the next line, unless the line has no text

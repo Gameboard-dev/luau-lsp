@@ -78,6 +78,13 @@ static void findReferencesInLine(std::string_view line, unsigned int lineNumber,
     }
 }
 
+std::vector<CommentReference> findReferencesInLine(const std::string& line)
+{
+    std::vector<CommentReference> result;
+    findReferencesInLine(line, 0, 0, line.size(), result);
+    return result;
+}
+
 static void findReferencesInComment(
     const Luau::Location& comment, std::string_view text, const std::vector<size_t>& lineOffsets, std::vector<CommentReference>& result)
 {
@@ -126,12 +133,14 @@ std::string CommentReference::fullName() const
 
 std::optional<ResolvedCommentType> resolveCommentType(const Luau::Module& module, const CommentReference& reference)
 {
+    auto scope = Luau::findScopeAtPosition(module, reference.location.begin);
+    return scope ? resolveCommentType(scope, reference) : std::nullopt;
+}
+
+std::optional<ResolvedCommentType> resolveCommentType(const Luau::ScopePtr& scope, const CommentReference& reference)
+{
     // Types are at most inside a module
     if (!reference.path.empty() || reference.isMethod)
-        return std::nullopt;
-
-    auto scope = Luau::findScopeAtPosition(module, reference.location.begin);
-    if (!scope)
         return std::nullopt;
 
     if (reference.prefix)
@@ -189,9 +198,11 @@ static bool resolveProperties(ResolvedCommentValue& value, const CommentReferenc
 std::optional<ResolvedCommentValue> resolveCommentValue(const Luau::Module& module, const CommentReference& reference)
 {
     auto scope = Luau::findScopeAtPosition(module, reference.location.begin);
-    if (!scope)
-        return std::nullopt;
+    return scope ? resolveCommentValue(scope, reference) : std::nullopt;
+}
 
+std::optional<ResolvedCommentValue> resolveCommentValue(const Luau::ScopePtr& scope, const CommentReference& reference)
+{
     if (auto binding = scope->linearSearchForBindingPair(reference.prefix.value_or(reference.name), /* traverseScopeChain= */ true))
     {
         ResolvedCommentValue result{scope, binding->first, binding->second};
@@ -202,7 +213,7 @@ std::optional<ResolvedCommentValue> resolveCommentValue(const Luau::Module& modu
         return std::nullopt;
 
     // A type can have the same name as a variable, such as the function that creates it
-    auto type = resolveCommentType(module, CommentReference{std::nullopt, {}, *reference.prefix, /* isMethod= */ false, reference.location});
+    auto type = resolveCommentType(scope, CommentReference{std::nullopt, {}, *reference.prefix, /* isMethod= */ false, reference.location});
     if (!type)
         return std::nullopt;
     ResolvedCommentValue result{scope, Luau::Symbol{}, Luau::Binding{type->typeFun.type}, /* isTypeMember= */ true};

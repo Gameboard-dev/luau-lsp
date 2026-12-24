@@ -55,9 +55,14 @@ std::vector<CommentReference> findCommentReferences(const Luau::SourceModule& so
 std::optional<CommentReference> findCommentReferenceAtPosition(
     const Luau::SourceModule& sourceModule, const TextDocument& textDocument, const Luau::Position& position);
 
+/// Finds what is written like a reference in one line of text
+std::vector<CommentReference> findReferencesInLine(const std::string& line);
+
 /// Finds the type visible from the comment. A name without a prefix can also be a type exported by a required module,
 /// as long as only one such type has that name.
 std::optional<ResolvedCommentType> resolveCommentType(const Luau::Module& module, const CommentReference& reference);
+std::optional<ResolvedCommentType> resolveCommentType(const Luau::ScopePtr& scope, const CommentReference& reference);
 
 /// Finds the variable visible from the comment, or its property, or else the property of a type. Types take priority, so look for those first.
 std::optional<ResolvedCommentValue> resolveCommentValue(const Luau::Module& module, const CommentReference& reference);
+std::optional<ResolvedCommentValue> resolveCommentValue(const Luau::ScopePtr& scope, const CommentReference& reference);

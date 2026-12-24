@@ -6,6 +6,7 @@
 #include "Luau/VisitType.h"
 #include "LSP/LuauExt.hpp"
 #include "LSP/CommentReferences.hpp"
+#include "LSP/SemanticTokens.hpp"
 #include "LSP/Utils.hpp"
 #include "LSP/DocumentationParser.hpp"
 
@@ -480,8 +481,143 @@ std::optional<lsp::Hover> WorkspaceFolder::hoverInComment(const Luau::ModuleName
     return std::nullopt;
 }
 
+/// Marks a name with its semantic tokens, so that the client can give it the same colors as in code.
+/// The names of the colors, such as `--luau-class-defaultLibrary`, are replaced by the client.
+static std::string printColoredReference(const std::string& line, const std::vector<SemanticToken>& tokens)
+{
+    std::string result = "<code>";
+    size_t position = tokens.front().start.column;
+    for (const auto& token : tokens)
+    {
+        // The dot or colon before the name
+        result += line.substr(position, token.start.column - position);
+
+        result += "<span style=\"color:var(--luau-" + json(token.tokenType).get<std::string>();
+        for (auto modifier : lsp::SemanticTokenModifiersList)
+            if (static_cast<uint16_t>(token.tokenModifiers) & static_cast<uint16_t>(modifier))
+                result += "-" + json(modifier).get<std::string>();
+        result += ");\">" + line.substr(token.start.column, token.end.column - token.start.column) + "</span>";
+        position = token.end.column;
+    }
+    return result + "</code>";
+}
+
+/// Colors the names in backticks that exist in one of the scopes, which are tried in order
+static std::string colorReferences(const std::string& markdown, const std::vector<Luau::ScopePtr>& scopes)
+{
+    std::string result;
+    bool isColored = false;
+    bool isInCodeBlock = false;
+    // Until now HTML was shown as text, or left out. Links in angle brackets aren't HTML.
+    auto escape = [&](const std::string& line, size_t begin, size_t end)
+    {
+        for (size_t i = begin; i < end; ++i)
+        {
+            if (line[i] == '<' && line.compare(i, 5, "<http") != 0)
+                result += "&lt;";
+            else
+                result += line[i];
+        }
+    };
+
+    const auto lines = Luau::split(markdown, '\n');
+    for (const auto& part : lines)
+    {
+        const std::string line{part};
+        if (&part != &lines.front())
+            result += '\n';
+
+        const auto indent = line.find_first_not_of(" \t>");
+        const bool isFence = indent != std::string::npos && line.compare(indent, 3, "```") == 0;
+        if (isFence)
+            isInCodeBlock = !isInCodeBlock;
+        if (isFence || isInCodeBlock)
+        {
+            result += line;
+            continue;
+        }
+
+        const auto references = findReferencesInLine(line);
+        auto reference = references.begin();
+        size_t position = 0;
+        while (position < line.size())
+        {
+            const auto begin = line.find('`', position);
+            if (begin == std::string::npos)
+                break;
+            escape(line, position, begin);
+
+            // Code is closed by as many backticks as it was opened with
+            const auto contentBegin = std::min(line.find_first_not_of('`', begin), line.size());
+            const auto ticks = line.substr(begin, contentBegin - begin);
+            auto end = line.find(ticks, contentBegin);
+            while (end != std::string::npos && end + ticks.size() < line.size() && line[end + ticks.size()] == '`')
+                end = line.find(ticks, line.find_first_not_of('`', end));
+            position = end == std::string::npos ? contentBegin : end + ticks.size();
+
+            std::vector<SemanticToken> tokens;
+            if (reference != references.end() && reference->location.begin.column == contentBegin)
+            {
+                for (size_t i = 0; i < scopes.size() && tokens.empty(); ++i)
+                    tokens = getReferenceTokens(scopes[i], *reference);
+                ++reference;
+            }
+            isColored = isColored || !tokens.empty();
+            result += tokens.empty() ? line.substr(begin, position - begin) : printColoredReference(line, tokens);
+        }
+        escape(line, position, line.size());
+    }
+    return isColored ? result : markdown;
+}
+
+std::vector<Luau::ScopePtr> WorkspaceFolder::findHoverScopes(
+    const lsp::HoverParams& params, const std::vector<std::pair<Luau::ModuleName, Luau::Position>>& sources)
+{
+    std::vector<Luau::ScopePtr> result;
+    auto add = [&](const Luau::ModuleName& moduleName, const Luau::Position& position)
+    {
+        if (auto module = getModule(moduleName, /* forAutocomplete: */ false))
+            if (auto scope = Luau::findScopeAtPosition(*module, position))
+                result.push_back(scope);
+    };
+    for (const auto& [moduleName, position] : sources)
+        if (!definitionsFileState.count(moduleName))
+            add(moduleName, position);
+
+    std::string packageName;
+    if (params.textDocument.uri == getStandardLibraryUri())
+    {
+        result.push_back(frontend.globals.globalScope);
+    }
+    else if (findDefinitionsFile(params.textDocument.uri, &packageName))
+    {
+        auto environment = getDefinitionsEnvironment(packageName);
+        // The runtime only has its own environment next to those of content and terrain
+        if (!environment && (!resolvedContentDefinitionsFiles.empty() || !resolvedTerrainDefinitionsFiles.empty()))
+            environment = RuntimeEnvironment;
+        result.push_back(environment ? frontend.getEnvironmentScope(*environment) : frontend.globals.globalScope);
+    }
+    else if (auto textDocument = fileResolver.getTextDocument(params.textDocument.uri))
+    {
+        add(fileResolver.getModuleName(params.textDocument.uri), textDocument->convertPosition(params.position));
+    }
+    return result;
+}
+
 std::optional<lsp::Hover> WorkspaceFolder::hover(const lsp::HoverParams& params, const LSPCancellationToken& cancellationToken)
 {
+    std::vector<std::pair<Luau::ModuleName, Luau::Position>> sources;
+    commentSources = client->coloredHover ? &sources : nullptr;
+    // Also when cancelled, which throws
+    struct ResetSources
+    {
+        WorkspaceFolder& workspace;
+        ~ResetSources()
+        {
+            workspace.commentSources = nullptr;
+        }
+    } resetSources{*this};
+
     // Checking a module again replaces its types, so start over instead of doing so halfway.
     // Each attempt can reach further into the functions that are called.
     constexpr int kMaxAttempts = 8;
@@ -489,12 +625,16 @@ std::optional<lsp::Hover> WorkspaceFolder::hover(const lsp::HoverParams& params,
     for (int attempt = 0; attempt < kMaxAttempts; ++attempt)
     {
         modulesMissingTypes.clear();
+        sources.clear();
         result = computeHover(params, cancellationToken);
         if (modulesMissingTypes.empty())
             break;
         for (const auto& moduleName : modulesMissingTypes)
             frontend.markDirty(moduleName);
     }
+
+    if (result && client->coloredHover)
+        result->contents.value = colorReferences(result->contents.value, findHoverScopes(params, sources));
     return result;
 }
 

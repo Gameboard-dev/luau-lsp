@@ -5,6 +5,7 @@
 #include "Protocol/SemanticTokens.hpp"
 
 class TextDocument;
+struct CommentReference;
 
 struct SemanticToken
 {
@@ -15,6 +16,9 @@ struct SemanticToken
 };
 
 std::vector<SemanticToken> getSemanticTokens(const Luau::Frontend& frontend, const Luau::ModulePtr& module, const Luau::SourceModule* sourceModule);
+
+/// Finds the tokens of a name written in backticks, one for each of its parts. Empty if the name doesn't exist.
+std::vector<SemanticToken> getReferenceTokens(const Luau::ScopePtr& scope, const CommentReference& reference);
 
 /// Adds tokens for the types and variables named in backticks inside comments
 void addCommentTokens(

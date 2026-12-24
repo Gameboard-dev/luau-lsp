@@ -1595,6 +1595,49 @@ TEST_CASE_FIXTURE(Fixture, "hovering_a_type_in_a_block_comment_shows_its_definit
     CHECK_NE(result->contents.value.find("type Foo = {"), std::string::npos);
 }
 
+TEST_CASE_FIXTURE(Fixture, "names_in_the_text_of_a_hover_are_colored_if_the_client_supports_it")
+{
+    newDocument("required.luau", R"(
+        const SIZE = 1
+        type Foo = { x: number }
+        local Required = {}
+        --- Uses `SIZE`, `Foo.x`, `missing`, ``Foo`` and `a<b>` in <b>.
+        --- ```
+        --- `Foo` <b>
+        --- ```
+        function Required.run(foo: Foo) return SIZE end
+        return Required
+    )");
+
+    // `SIZE` and `Foo` only exist in the module that the comment is in
+    auto [source, marker] = sourceWithMarker(R"(
+        local Required = require("./required.luau")
+        Required.r|un({ x = 1 })
+    )");
+    auto uri = newDocument("main.luau", source);
+
+    lsp::HoverParams params;
+    params.textDocument = lsp::TextDocumentIdentifier{uri};
+    params.position = marker;
+
+    // Other clients would show the marks as text
+    auto result = workspace.hover(params, nullptr);
+    REQUIRE(result);
+    CHECK_NE(result->contents.value.find("Uses `SIZE`, `Foo.x`, `missing`, ``Foo`` and `a<b>` in <b>."), std::string::npos);
+
+    client->coloredHover = true;
+    result = workspace.hover(params, nullptr);
+    client->coloredHover = false;
+    REQUIRE(result);
+    CAPTURE(result->contents.value);
+    CHECK_NE(result->contents.value.find("Uses <code><span style=\"color:var(--luau-variable-readonly);\">SIZE</span></code>, "
+                                         "<code><span style=\"color:var(--luau-type);\">Foo</span>."
+                                         "<span style=\"color:var(--luau-property);\">x</span></code>, "
+                                         "`missing`, ``Foo`` and `a<b>` in &lt;b>."),
+        std::string::npos);
+    CHECK_NE(result->contents.value.find("`Foo` <b>"), std::string::npos);
+}
+
 TEST_CASE_FIXTURE(Fixture, "hovering_a_type_in_a_comment_without_backticks_shows_nothing")
 {
     auto [source, marker] = sourceWithMarker(R"(
