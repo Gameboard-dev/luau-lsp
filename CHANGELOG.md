@@ -16,7 +16,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Hover and go to definition now also work inside the generated file that shows the standard library
 - Hovering a type generated from a content definition, such as a chat command's, now says which definition it is for
 - Hovering a type declared by the game now shows the type it extends, and hovering a type alias shows the comment above the alias
-- Hovering a constant in a table, such as `Errors.NotFound`, now shows its value
+- Hovering a constant in a table, such as `Errors.NotFound`, now shows its value, and hovering the table shows the values of all its constants
 
 ### Changed
 

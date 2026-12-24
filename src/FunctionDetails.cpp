@@ -1,6 +1,7 @@
 #include "LSP/FunctionDetails.hpp"
 
 #include <map>
+#include <regex>
 #include <set>
 #include <string_view>
 
@@ -389,4 +390,34 @@ std::optional<std::string> WorkspaceFolder::findConstantText(const Luau::ModuleN
     if (!value)
         return std::nullopt;
     return getSourceText(moduleName, value->location);
+}
+
+std::string WorkspaceFolder::showConstantFields(const Luau::TypeId type, const std::string& printedType)
+{
+    // Keeps hovering quick for large tables
+    constexpr size_t kMaxFields = 100;
+
+    auto table = Luau::get<Luau::TableType>(Luau::follow(type));
+    if (!table || table->definitionModuleName.empty() || table->props.size() > kMaxFields)
+        return printedType;
+
+    // Only the table's own fields are indented once
+    static const std::regex kField(R"(^    (?:read )?([A-Za-z_]\w*): .*[^{(]$)");
+
+    std::string result;
+    for (const auto& part : Luau::split(printedType, '\n'))
+    {
+        std::string line(part);
+        std::smatch match;
+        if (std::regex_match(line, match, kField))
+        {
+            auto prop = table->props.find(match[1].str());
+            auto location = prop != table->props.end() ? prop->second.location : std::nullopt;
+            auto value = location ? findConstantText(table->definitionModuleName, *location) : std::nullopt;
+            if (value && value->find('\n') == std::string::npos)
+                line.insert(line.back() == ',' ? line.size() - 1 : line.size(), " = " + *value);
+        }
+        result += (result.empty() ? "" : "\n") + line;
+    }
+    return result;
 }

@@ -397,7 +397,7 @@ std::string WorkspaceFolder::hoverValueInComment(const Luau::ModuleName& moduleN
     }
     else
     {
-        auto typeString = Luau::toString(type, createToStringOptions(config, resolved.scope));
+        auto typeString = showConstantFields(type, Luau::toString(type, createToStringOptions(config, resolved.scope)));
         if (isProperty)
         {
             contents = name + ": " + typeString;
@@ -831,7 +831,7 @@ std::optional<lsp::Hover> WorkspaceFolder::computeHover(const lsp::HoverParams& 
             builder += name->value;
         else
             builder += Luau::getIdentifier(node->asExpr()).value;
-        builder += ": " + typeString;
+        builder += ": " + showConstantFields(*type, typeString);
         typeString = codeBlock("luau", builder);
     }
     else if (auto global = node->as<Luau::AstExprGlobal>())
@@ -863,6 +863,7 @@ std::optional<lsp::Hover> WorkspaceFolder::computeHover(const lsp::HoverParams& 
     {
         // A constant in a table, such as a variant of an enum, shows its value
         auto index = node->as<Luau::AstExprIndexName>();
+        typeString = showConstantFields(*type, typeString);
         if (index && documentationLocation)
             if (auto value = findConstantText(documentationLocation->moduleName, documentationLocation->location))
                 typeString = std::string(index->index.value) + ": " + typeString + " = " + *value;

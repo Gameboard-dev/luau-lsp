@@ -1897,6 +1897,33 @@ TEST_CASE_FIXTURE(Fixture, "hovering_a_function_leaves_out_errors_that_do_not_re
     CHECK_EQ(result->contents.value.find("### Errors"), std::string::npos);
 }
 
+TEST_CASE_FIXTURE(Fixture, "tables_show_the_values_of_their_constants")
+{
+    auto uri = newDocument("main.luau", R"(-- See `ERRORS`
+const ERRORS = table.freeze({
+    fail = function(): () end,
+    Blocked = "In the way, at {",
+    Limit = 5,
+    Nested = { Inner = "Hidden" },
+    Computed = tostring(1),
+})
+print(ERRORS)
+)");
+    for (auto position : {lsp::Position{0, 8}, lsp::Position{1, 8}, lsp::Position{8, 8}})
+    {
+        CAPTURE(position.line);
+        auto result = workspace.hover(lsp::HoverParams{lsp::TextDocumentIdentifier{uri}, position}, nullptr);
+        REQUIRE(result);
+        const auto& contents = result->contents.value;
+        CAPTURE(contents);
+        CHECK_NE(contents.find("Blocked: string = \"In the way, at {\""), std::string::npos);
+        CHECK_NE(contents.find("Limit: number = 5"), std::string::npos);
+        CHECK_EQ(contents.find("Computed: string ="), std::string::npos);
+        CHECK_EQ(contents.find("fail: () -> () ="), std::string::npos);
+        CHECK_EQ(contents.find("Hidden"), std::string::npos);
+    }
+}
+
 TEST_CASE_FIXTURE(Fixture, "error_tags_replace_and_add_to_the_errors_found")
 {
     auto [source, marker] = sourceWithMarker(R"(

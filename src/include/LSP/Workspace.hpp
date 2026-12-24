@@ -201,6 +201,8 @@ public:
     std::vector<Luau::ModuleName> modulesMissingTypes;
     std::string getSourceText(const Luau::ModuleName& moduleName, const Luau::Location& location);
     /// The literal that a table field or local variable always holds, as it is written in the code.
+    /// Adds the values of constants to the printed fields of a table, such as `NotFound: string = "Not found."`
+    std::string showConstantFields(const Luau::TypeId type, const std::string& printedType);
     std::optional<std::string> findConstantText(const Luau::ModuleName& moduleName, const Luau::Location& nameLocation);
     std::optional<std::string> getDocumentationForTypeReference(const Luau::ModuleName& moduleName, const Luau::ScopePtr& scope,
         const std::optional<Luau::AstName>& prefix, const Luau::Name& typeName, bool forAutocomplete);
