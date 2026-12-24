@@ -28,6 +28,10 @@ struct FunctionDetails
     std::vector<RaisedError> errors;
 };
 
+/// Finds what a table field or local variable is declared with, given the location of its name.
+/// Finds nothing if the module assigns another value to it.
+Luau::AstExpr* findDeclaredValue(Luau::AstStatBlock* root, const Luau::Location& nameLocation);
+
 /// Finds the literal that a table field or local variable is declared with, given the location of its name.
 /// Finds nothing if the module assigns another value to it, as it is then not a constant.
 Luau::AstExpr* findConstantValue(Luau::AstStatBlock* root, const Luau::Location& nameLocation);

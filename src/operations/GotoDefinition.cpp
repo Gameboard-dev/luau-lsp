@@ -268,6 +268,16 @@ lsp::DefinitionResult WorkspaceFolder::gotoDefinition(const lsp::DefinitionParam
             }
         }
 
+        // A variable that holds a module leads to the start of its file
+        if (auto required = findRequiredModule(moduleName, binding.location))
+        {
+            if (auto document = fileResolver.getOrCreateTextDocumentFromModuleName(*required))
+            {
+                result.emplace_back(lsp::Location{document->uri(), lsp::Range{{0, 0}, {0, 0}}});
+                return;
+            }
+        }
+
         result.emplace_back(lsp::Location{params.textDocument.uri,
             lsp::Range{textDocument->convertPosition(binding.location.begin), textDocument->convertPosition(binding.location.end)}});
     };
@@ -319,6 +329,15 @@ lsp::DefinitionResult WorkspaceFolder::gotoDefinition(const lsp::DefinitionParam
         auto global = expr ? expr->as<Luau::AstExprGlobal>() : nullptr;
         addBinding(*binding, global ? global->name.value : "");
         return result;
+    }
+
+    // Where a variable is declared, only one that holds a module leads elsewhere
+    if (auto local = Luau::findExprOrLocalAtPosition(*sourceModule, position).getLocal(); local && findRequiredModule(moduleName, local->location))
+    {
+        if (auto type = module->getModuleScope()->lookup(local))
+            addBinding(Luau::Binding{*type, local->location}, local->name.value);
+        if (!result.empty())
+            return result;
     }
 
     auto node = findNodeOrTypeAtPosition(*sourceModule, position);

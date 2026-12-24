@@ -194,6 +194,13 @@ public:
     /// Where the comments shown in a hover were written, so that the names in them can be found from there. Only set during a hover.
     std::vector<std::pair<Luau::ModuleName, Luau::Position>>* commentSources = nullptr;
     std::vector<std::string> getComments(const Luau::ModuleName& moduleName, const Luau::Location& node);
+    /// Finds the comment at the top of a module that describes it, which can also start with two dashes.
+    /// A blank line separates it from the code, as it otherwise describes the first statement.
+    std::vector<std::string> getModuleComments(const Luau::ModuleName& moduleName);
+    std::vector<std::string> readComments(const Luau::ModuleName& moduleName, const TextDocument& textDocument,
+        const std::vector<Luau::Comment>& commentLocations, bool includeAllComments);
+    /// Finds the module that a local variable is declared with, as in `local Module = require("./module")`
+    std::optional<Luau::ModuleName> findRequiredModule(const Luau::ModuleName& moduleName, const Luau::Location& nameLocation);
     /// The details of a function are found by following its code, so leave them out when many types are documented at once.
     std::optional<std::string> getDocumentationForType(const Luau::TypeId ty, bool includeFunctionDetails = false);
     /// Finds the parameters of a function, and the errors it can raise from its own code and that of the functions it calls.

@@ -1639,6 +1639,39 @@ TEST_CASE_FIXTURE(Fixture, "names_in_the_text_of_a_hover_are_colored_if_the_clie
     CHECK(Luau::startsWith(result->contents.value, "<!--luau-colors-->"));
 }
 
+TEST_CASE_FIXTURE(Fixture, "variable_that_holds_a_module_shows_the_comment_at_the_top_of_the_module")
+{
+    const std::string code = "local Module = { x = 1 }\nreturn Module\n";
+    auto hover = [&](const std::string& name, const std::string& module, const std::string& comment = "")
+    {
+        newDocument(name + ".luau", module);
+        lsp::HoverParams params;
+        params.textDocument = lsp::TextDocumentIdentifier{
+            newDocument("main_" + name + ".luau", comment + "local Module = require(\"./" + name + ".luau\")\nprint(Module.x)\n")};
+        params.position = lsp::Position{comment.empty() ? 1u : 2u, 8};
+        auto result = workspace.hover(params, nullptr);
+        REQUIRE(result);
+        return result->contents.value;
+    };
+
+    auto contents = hover("dashes", "--!strict\n--!native\n\n-- First `x`.\n--\n--   Indented.\n\n-- Other\n\n" + code);
+    CHECK_NE(contents.find("First `x`.\n"), std::string::npos);
+    CHECK_NE(contents.find("\n  Indented."), std::string::npos);
+    CHECK_EQ(contents.find("strict"), std::string::npos);
+    CHECK_EQ(contents.find("Other"), std::string::npos);
+
+    CHECK_NE(hover("three", "--- Described.\n\n" + code).find("Described."), std::string::npos);
+    CHECK_NE(hover("block", "--[[\n\tDescribed.\n]]\n\n" + code).find("Described."), std::string::npos);
+    // Describes the first statement instead
+    CHECK_EQ(hover("attached", "-- Constants\n" + code).find("Constants"), std::string::npos);
+    CHECK_EQ(hover("inside", code + "-- After\n").find("After"), std::string::npos);
+    hover("empty", "");
+
+    contents = hover("own", "-- Module\n\n" + code, "--- Own\n");
+    CHECK_NE(contents.find("Own"), std::string::npos);
+    CHECK_EQ(contents.find("-- Module"), std::string::npos);
+}
+
 TEST_CASE_FIXTURE(Fixture, "script_paths_in_colored_hovers_are_strings")
 {
     auto [source, marker] = sourceWithMarker("--- See `define/define.luau`.\nlocal function r|un() end\n");

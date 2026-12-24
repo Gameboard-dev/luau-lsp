@@ -3,6 +3,7 @@
 #include "LSP/Workspace.hpp"
 #include "LSP/LuauExt.hpp"
 #include "LuauFileUtils.hpp"
+#include <limits>
 #include <sstream>
 #include <filesystem>
 #include <regex>
@@ -832,7 +833,41 @@ std::vector<std::string> WorkspaceFolder::getComments(const Luau::ModuleName& mo
             return {};
     }
 
-    auto commentLocations = getCommentLocations(sourceModule, node);
+    return readComments(moduleName, **textDocument, getCommentLocations(sourceModule, node), /* includeAllComments= */ false);
+}
+
+std::vector<std::string> WorkspaceFolder::getModuleComments(const Luau::ModuleName& moduleName)
+{
+    auto sourceModule = frontend.getSourceModule(moduleName);
+    auto textDocument = fileResolver.getOrCreateTextDocumentFromModuleName(moduleName);
+    if (!sourceModule || !sourceModule->root || !textDocument)
+        return {};
+
+    const auto& body = sourceModule->root->body;
+    const auto codeLine = body.size > 0 ? body.data[0]->location.begin.line : std::numeric_limits<unsigned int>::max();
+
+    std::vector<Luau::Comment> commentLocations;
+    for (const auto& comment : sourceModule->commentLocations)
+    {
+        const auto line = comment.location.begin.line;
+        if (line >= codeLine || (!commentLocations.empty() && line > commentLocations.back().location.end.line + 1))
+            break;
+        const bool isDirective = std::any_of(sourceModule->hotcomments.begin(), sourceModule->hotcomments.end(),
+            [&](const auto& directive)
+            {
+                return directive.location.begin == comment.location.begin;
+            });
+        if (!isDirective)
+            commentLocations.push_back(comment);
+    }
+    if (commentLocations.empty() || commentLocations.back().location.end.line + 1 >= codeLine)
+        return {};
+    return readComments(moduleName, **textDocument, commentLocations, /* includeAllComments= */ true);
+}
+
+std::vector<std::string> WorkspaceFolder::readComments(const Luau::ModuleName& moduleName, const TextDocument& textDocument,
+    const std::vector<Luau::Comment>& commentLocations, bool includeAllComments)
+{
     if (commentLocations.empty())
         return {};
     if (commentSources)
@@ -844,8 +879,8 @@ std::vector<std::string> WorkspaceFolder::getComments(const Luau::ModuleName& mo
         if (comment.type == Luau::Lexeme::Type::BrokenComment)
             continue;
 
-        auto commentText = textDocument->getText(
-            lsp::Range{textDocument->convertPosition(comment.location.begin), textDocument->convertPosition(comment.location.end)});
+        auto commentText = textDocument.getText(
+            lsp::Range{textDocument.convertPosition(comment.location.begin), textDocument.convertPosition(comment.location.end)});
 
         // Trim whitespace
         trim(commentText);
@@ -860,6 +895,10 @@ std::vector<std::string> WorkspaceFolder::getComments(const Luau::ModuleName& mo
             else if (commentText == "---")
             {
                 comments.emplace_back("\n");
+            }
+            else if (includeAllComments && !Luau::startsWith(commentText, "---"))
+            {
+                comments.emplace_back(commentText == "--" ? "\n" : commentText.substr(Luau::startsWith(commentText, "-- ") ? 3 : 2));
             }
         }
         else if (comment.type == Luau::Lexeme::Type::BlockComment)

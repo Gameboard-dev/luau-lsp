@@ -149,16 +149,22 @@ struct FindCalls : public Luau::AstVisitor
 };
 } // namespace
 
-Luau::AstExpr* findConstantValue(Luau::AstStatBlock* root, const Luau::Location& nameLocation)
+Luau::AstExpr* findDeclaredValue(Luau::AstStatBlock* root, const Luau::Location& nameLocation)
 {
     FindDeclaredValue declared{nameLocation};
     root->visit(&declared);
-    if (!declared.value || !isLiteral(declared.value))
+    if (!declared.value)
         return nullptr;
 
     FindReassignment reassignment{declared};
     root->visit(&reassignment);
     return reassignment.found ? nullptr : declared.value;
+}
+
+Luau::AstExpr* findConstantValue(Luau::AstStatBlock* root, const Luau::Location& nameLocation)
+{
+    auto value = findDeclaredValue(root, nameLocation);
+    return value && isLiteral(value) ? value : nullptr;
 }
 
 /// Finds the errors of a function by following its calls to `error` and `assert`, also through the functions it calls
@@ -380,6 +386,21 @@ std::string WorkspaceFolder::getSourceText(const Luau::ModuleName& moduleName, c
     if (!textDocument)
         return "";
     return textDocument->getText(lsp::Range{textDocument->convertPosition(location.begin), textDocument->convertPosition(location.end)});
+}
+
+std::optional<Luau::ModuleName> WorkspaceFolder::findRequiredModule(const Luau::ModuleName& moduleName, const Luau::Location& nameLocation)
+{
+    auto sourceModule = frontend.getSourceModule(moduleName);
+    auto trace = frontend.requireTrace.find(moduleName);
+    if (!sourceModule || !sourceModule->root || trace == frontend.requireTrace.end())
+        return std::nullopt;
+
+    auto value = findDeclaredValue(sourceModule->root, nameLocation);
+    if (!value || !value->is<Luau::AstExprCall>())
+        return std::nullopt;
+    auto required = trace->second.exprs.find(value);
+    // The name is empty if there is no such module
+    return required && !required->name.empty() ? std::make_optional(required->name) : std::nullopt;
 }
 
 std::optional<std::string> WorkspaceFolder::findConstantText(const Luau::ModuleName& moduleName, const Luau::Location& nameLocation)

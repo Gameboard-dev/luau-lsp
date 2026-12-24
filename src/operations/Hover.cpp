@@ -340,6 +340,17 @@ static std::string printDocumentationAtLocation(WorkspaceFolder& workspace, cons
     return printMoonwaveDocumentation(comments, workspace.findFunctionDetails(type));
 }
 
+/// Prints what describes the module that a variable is declared with. If it isn't one, prints nothing.
+static std::string printRequiredModuleDocumentation(WorkspaceFolder& workspace, const DocumentationLocation& variable, Luau::TypeId type)
+{
+    // A module that is a function is described by that function
+    auto required = Luau::get<Luau::FunctionType>(Luau::follow(type)) ? std::nullopt : workspace.findRequiredModule(variable.moduleName, variable.location);
+    if (!required)
+        return "";
+    auto documentation = printDocumentationAtLocation(workspace, variable, type);
+    return documentation.empty() ? printMoonwaveDocumentation(workspace.getModuleComments(*required)) : documentation;
+}
+
 static Luau::ToStringOptions createToStringOptions(const ClientConfiguration& config, const Luau::ScopePtr& scope)
 {
     Luau::ToStringOptions opts;
@@ -428,6 +439,8 @@ std::string WorkspaceFolder::hoverValueInComment(const Luau::ModuleName& moduleN
     std::string documentation;
     if (location)
         documentation = printDocumentationAtLocation(*this, *location, type);
+    if (documentation.empty() && location && !isProperty)
+        documentation = printRequiredModuleDocumentation(*this, *location, type);
     if (documentation.empty() && symbol)
         documentation = printDocumentationForSymbol(*symbol).value_or("");
     if (documentation.empty())
@@ -1091,6 +1104,9 @@ std::optional<lsp::Hover> WorkspaceFolder::computeHover(const lsp::HoverParams& 
     };
 
     std::string documentation = documentationLocationIsField ? printLocationDocumentation() : std::string{};
+    // The comment at the top of a required module describes it, unless the variable has its own
+    if ((exprOrLocal.getLocal() || node->as<Luau::AstExprLocal>()) && documentationLocation && !documentationLocationIsField)
+        documentation = printRequiredModuleDocumentation(*this, *documentationLocation, *type);
     // What is written above a type alias is more specific than what describes the type it stands for
     if (documentation.empty() && typeAliasInformation)
         documentation = getDocumentationForAstNode(moduleName, node, scope).value_or("");

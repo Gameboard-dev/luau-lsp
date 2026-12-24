@@ -230,6 +230,43 @@ TEST_CASE_FIXTURE(Fixture, "methods_on_explicitly_defined_self")
     CHECK_EQ(result[0].range.end, lsp::Position{12, 33});
 }
 
+TEST_CASE_FIXTURE(Fixture, "variable_that_holds_a_module_goes_to_its_file")
+{
+    auto required = newDocument("required.luau", "--!strict\nlocal Module = { x = 1 }\nreturn Module\n");
+    auto document = newDocument("main.luau", "const Module = require(\"./required.luau\")\n"
+                                             "print(Module.x)\n"
+                                             "-- `Module`\n"
+                                             "local function shadow(Module: { x: number }) return Module.x end\n"
+                                             "local missing = require(\"./missing.luau\")\n"
+                                             "local changed = require(\"./required.luau\")\n"
+                                             "changed = { x = 2 }\n"
+                                             "print(shadow, missing, changed)\n");
+    auto find = [&](size_t line, size_t column)
+    {
+        lsp::DefinitionParams params;
+        params.textDocument = lsp::TextDocumentIdentifier{document};
+        params.position = lsp::Position{line, column};
+        return workspace.gotoDefinition(params, nullptr);
+    };
+
+    // The declaration, a use and a comment
+    for (const auto& position : {lsp::Position{0, 8}, lsp::Position{1, 8}, lsp::Position{2, 6}})
+    {
+        auto result = find(position.line, position.character);
+        REQUIRE_EQ(result.size(), 1);
+        CHECK_EQ(result[0].uri, required);
+        CHECK_EQ(result[0].range.start, lsp::Position{0, 0});
+    }
+    // Others lead to where the variable is declared
+    for (const auto& [position, line] : std::vector<std::pair<lsp::Position, size_t>>{{{3, 53}, 3}, {{7, 16}, 4}, {{7, 25}, 5}})
+    {
+        auto result = find(position.line, position.character);
+        REQUIRE_EQ(result.size(), 1);
+        CHECK_EQ(result[0].uri, document);
+        CHECK_EQ(result[0].range.start.line, line);
+    }
+}
+
 TEST_CASE_FIXTURE(Fixture, "cross_module_inlined_function_table_property_definition")
 {
     auto required = newDocument("required.luau", R"(
