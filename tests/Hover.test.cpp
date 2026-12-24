@@ -2098,4 +2098,77 @@ TEST_CASE_FIXTURE(Fixture, "a_documented_variable_holding_an_undocumented_functi
     CHECK_NE(result->contents.value.find("\nx: number\n"), std::string::npos);
 }
 
+TEST_CASE_FIXTURE(Fixture, "hovering_a_directive_explains_it")
+{
+    auto [source, marker] = sourceWithMarker(R"(--!str|ict
+--!native
+local x = 1
+)");
+    auto uri = newDocument("main.luau", source);
+
+    lsp::HoverParams params;
+    params.textDocument = lsp::TextDocumentIdentifier{uri};
+    params.position = marker;
+
+    auto result = workspace.hover(params, nullptr);
+    REQUIRE(result);
+    CAPTURE(result->contents.value);
+    CHECK_NE(result->contents.value.find("--!strict"), std::string::npos);
+    CHECK_NE(result->contents.value.find("Checks the types of everything"), std::string::npos);
+    CHECK_EQ(result->contents.value.find("machine code"), std::string::npos);
+    CHECK_EQ(result->contents.value.find("Ignored here"), std::string::npos);
+}
+
+TEST_CASE_FIXTURE(Fixture, "hovering_a_directive_with_an_argument_explains_it")
+{
+    auto [source, marker] = sourceWithMarker(R"(--!strict
+--!opt|imize 2
+local x = 1
+)");
+    auto uri = newDocument("main.luau", source);
+
+    lsp::HoverParams params;
+    params.textDocument = lsp::TextDocumentIdentifier{uri};
+    params.position = marker;
+
+    auto result = workspace.hover(params, nullptr);
+    REQUIRE(result);
+    CAPTURE(result->contents.value);
+    CHECK_NE(result->contents.value.find("--!optimize 2"), std::string::npos);
+    CHECK_NE(result->contents.value.find("inlining"), std::string::npos);
+}
+
+TEST_CASE_FIXTURE(Fixture, "hovering_a_directive_below_code_says_that_it_is_ignored")
+{
+    auto [source, marker] = sourceWithMarker(R"(local x = 1
+--!nat|ive
+)");
+    auto uri = newDocument("main.luau", source);
+
+    lsp::HoverParams params;
+    params.textDocument = lsp::TextDocumentIdentifier{uri};
+    params.position = marker;
+
+    auto result = workspace.hover(params, nullptr);
+    REQUIRE(result);
+    CAPTURE(result->contents.value);
+    CHECK_NE(result->contents.value.find("machine code"), std::string::npos);
+    CHECK_NE(result->contents.value.find("Ignored here"), std::string::npos);
+}
+
+TEST_CASE_FIXTURE(Fixture, "hovering_an_unknown_directive_shows_nothing")
+{
+    auto [source, marker] = sourceWithMarker(R"(--!unkn|own
+local x = 1
+)");
+    auto uri = newDocument("main.luau", source);
+
+    lsp::HoverParams params;
+    params.textDocument = lsp::TextDocumentIdentifier{uri};
+    params.position = marker;
+
+    auto result = workspace.hover(params, nullptr);
+    CHECK_FALSE(result);
+}
+
 TEST_SUITE_END();

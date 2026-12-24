@@ -424,6 +424,33 @@ std::string WorkspaceFolder::hoverValueInComment(const Luau::ModuleName& moduleN
     return contents;
 }
 
+/// Explains directives, which are comments that change how Luau treats the file, such as `--!strict`
+static std::optional<std::string> printDirectiveDocumentation(const Luau::HotComment& directive)
+{
+    static const std::unordered_map<std::string, const char*> kDescriptions{
+        {"strict", "Checks the types of everything in this file, including code without type annotations."},
+        {"nonstrict", "Checks types in this file, but only reports problems that are likely to cause errors when the script runs."},
+        {"nocheck", "Turns off type checking in this file."},
+        {"native", "Asks for this file to be compiled to machine code instead of bytecode.\n\n"
+                   "This can speed up code that mostly does calculations, but uses more memory and takes longer to load. "
+                   "It only has an effect if the game has native code generation turned on, and never changes what the code does."},
+        {"optimize", "Sets how much the compiler optimizes this file:\n"
+                     "- `0`: not at all\n"
+                     "- `1`: without making the code harder to debug\n"
+                     "- `2`: as much as possible, such as by inlining functions and unrolling loops"},
+        {"nolint", "Turns off lint warnings in this file. Add the name of a warning to only turn off that one, such as `--!nolint LocalUnused`."},
+    };
+
+    auto description = kDescriptions.find(directive.content.substr(0, directive.content.find_first_of(" \t")));
+    if (description == kDescriptions.end())
+        return std::nullopt;
+
+    auto contents = codeBlock("luau", "--!" + directive.content) + kDocumentationBreaker + description->second;
+    if (!directive.header)
+        contents += "\n\n**Ignored here.** It has to be above the first line of code.";
+    return contents;
+}
+
 std::optional<lsp::Hover> WorkspaceFolder::hoverInComment(const Luau::ModuleName& moduleName, const Luau::SourceModule& sourceModule,
     const Luau::ModulePtr& module, const TextDocument& textDocument, const Luau::Position& position)
 {
@@ -478,6 +505,11 @@ std::optional<lsp::Hover> WorkspaceFolder::computeHover(const lsp::HoverParams& 
     auto module = getModule(moduleName, /* forAutocomplete: */ false);
     if (!sourceModule)
         return std::nullopt;
+
+    for (const auto& directive : sourceModule->hotcomments)
+        if (directive.location.containsClosed(position))
+            if (auto contents = printDirectiveDocumentation(directive))
+                return lsp::Hover{{lsp::MarkupKind::Markdown, *contents}};
 
     if (Luau::isWithinComment(*sourceModule, position))
         return module ? hoverInComment(moduleName, *sourceModule, module, *textDocument, position) : std::nullopt;
