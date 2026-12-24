@@ -17,6 +17,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - VS Code: names in backticks in the text of a hover now have the same colors as in code, taken from the active theme
 - Paths of scripts in backticks inside comments, such as `` `server.luau` `` or `` `define/define.luau` ``, now have the color of a string
 - VS Code: code blocks that start with ```` ```luau ```` in `--` and `---` comments now have syntax highlighting, as they already did in `--[[ ]]` comments
+- VS Code: code blocks that start with ```` ```json ```` in `--` and `---` comments now have syntax highlighting too
+- VS Code: pressing Enter after a line of only brackets, such as `-- {`, now continues the comment in code blocks that name a language
 - Go to definition on a variable that holds a module, as in `local Module = require("./module")`, now opens the module's file
 - Hovering a variable that holds a module now shows the comment at the top of that module, if a blank line separates it from the code. It can start with `--` or `---`
 - Constants, such as `BASE_SIZE`, now have the same color in comments as in code
