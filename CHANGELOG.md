@@ -16,6 +16,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Enums and their variants, such as `Enum.BrickMaterial.Plastic`, now have their own colors, in code and in comments
 - VS Code: names in backticks in the text of a hover now have the same colors as in code, taken from the active theme
 - Paths of scripts in backticks inside comments, such as `` `server.luau` `` or `` `define/define.luau` ``, now have the color of a string
+- VS Code: code blocks that start with ```` ```luau ```` in `--` and `---` comments now have syntax highlighting, as they already did in `--[[ ]]` comments
+- Go to definition on a variable that holds a module, as in `local Module = require("./module")`, now opens the module's file
+- Hovering a variable that holds a module now shows the comment at the top of that module, if a blank line separates it from the code. It can start with `--` or `---`
 - Constants, such as `BASE_SIZE`, now have the same color in comments as in code
 - Globals from Brickadia's definitions, such as `Enum` and `Vector3i`, are now colored as built in
 - VS Code: pressing Enter in a `---` or `--` comment now continues it on the next line, unless the line has no text

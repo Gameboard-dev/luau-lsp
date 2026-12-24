@@ -10,7 +10,7 @@ This fork adds hover, go to definition and colors for the names in comments, amo
 
 1. If you have the official **Brickadia Luau** (`brickadia.brickadia-luau`), or version 0.2.0 of this fork, uninstall it in the Extensions panel (`Ctrl+Shift+X`). Only one of them can be on, and this fork stays off otherwise. Your settings are kept.
 2. Download the `.vsix` file for your system from [this fork's releases page](https://github.com/Gameboard-dev/luau-lsp/releases/latest): `win32-x64` for Windows, or `linux-x64` for Linux.
-3. In the Extensions panel, click `...` at the top right, choose **Install from VSIX...** and pick the file. It is listed as **Brickadia Luau (Gameboard Fork)**.
+3. In the Extensions panel, click `...` at the top right, choose **Install from VSIX...** and pick the file. It is listed as **Brickadia Luau (Gameboard Fork)**. Don't double-click the file: Windows can open it with Visual Studio, a different program, which says that the install failed.
 4. Press `Ctrl+Shift+P` and run **Developer: Reload Window**.
 
 The language server is part of the extension, so there is nothing else to install. If you have set `brickadia-luau.server.path`, remove it to use the one that is included.
