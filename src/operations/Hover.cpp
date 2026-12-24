@@ -316,6 +316,15 @@ static std::optional<DocumentationLocation> getPropertyDocumentationLocation(con
     return std::nullopt;
 }
 
+/// Prints the comments above a variable or property. If there are none, prints nothing, even if its type has documentation.
+static std::string printDocumentationAtLocation(WorkspaceFolder& workspace, const DocumentationLocation& location, Luau::TypeId type)
+{
+    auto comments = workspace.getComments(location.moduleName, location.location);
+    if (comments.empty())
+        return "";
+    return printMoonwaveDocumentation(comments, workspace.findFunctionDetails(type));
+}
+
 static Luau::ToStringOptions createToStringOptions(const ClientConfiguration& config, const Luau::ScopePtr& scope)
 {
     Luau::ToStringOptions opts;
@@ -343,7 +352,7 @@ std::string WorkspaceFolder::hoverTypeInComment(
     if (type->documentationSymbol)
         documentation = printDocumentationForSymbol(*type->documentationSymbol).value_or("");
     if (documentation.empty())
-        documentation = getDocumentationForType(type).value_or("");
+        documentation = getDocumentationForType(type, /* includeFunctionDetails= */ true).value_or("");
     if (documentation.empty())
     {
         auto prefix = resolved.prefix ? std::make_optional(Luau::AstName(resolved.prefix->c_str())) : std::nullopt;
@@ -376,7 +385,12 @@ std::string WorkspaceFolder::hoverValueInComment(const Luau::ModuleName& moduleN
     {
         auto typeString = Luau::toString(type, createToStringOptions(config, resolved.scope));
         if (isProperty)
+        {
             contents = name + ": " + typeString;
+            auto property = getPropertyDocumentationLocation(resolved.properties[0]);
+            if (auto value = property ? findConstantText(property->moduleName, property->location) : std::nullopt)
+                contents += " = " + *value;
+        }
         else if (auto local = resolved.symbol.local)
             contents = (local->isConst ? "const " : "local ") + name + ": " + typeString;
         else
@@ -397,11 +411,13 @@ std::string WorkspaceFolder::hoverValueInComment(const Luau::ModuleName& moduleN
     // What is written above the variable or property is more specific than what describes its type
     std::string documentation;
     if (location)
-        documentation = printMoonwaveDocumentation(getComments(location->moduleName, location->location));
+        documentation = printDocumentationAtLocation(*this, *location, type);
     if (documentation.empty() && symbol)
         documentation = printDocumentationForSymbol(*symbol).value_or("");
     if (documentation.empty())
-        documentation = getDocumentationForType(type).value_or("");
+        documentation = getDocumentationForType(type, /* includeFunctionDetails= */ true).value_or("");
+    if (documentation.empty())
+        documentation = printMoonwaveDocumentation({}, findFunctionDetails(type));
 
     if (!documentation.empty())
         contents += kDocumentationBreaker + documentation;
@@ -423,6 +439,24 @@ std::optional<lsp::Hover> WorkspaceFolder::hoverInComment(const Luau::ModuleName
 }
 
 std::optional<lsp::Hover> WorkspaceFolder::hover(const lsp::HoverParams& params, const LSPCancellationToken& cancellationToken)
+{
+    // Checking a module again replaces its types, so start over instead of doing so halfway.
+    // Each attempt can reach further into the functions that are called.
+    constexpr int kMaxAttempts = 8;
+    std::optional<lsp::Hover> result;
+    for (int attempt = 0; attempt < kMaxAttempts; ++attempt)
+    {
+        modulesMissingTypes.clear();
+        result = computeHover(params, cancellationToken);
+        if (modulesMissingTypes.empty())
+            break;
+        for (const auto& moduleName : modulesMissingTypes)
+            frontend.markDirty(moduleName);
+    }
+    return result;
+}
+
+std::optional<lsp::Hover> WorkspaceFolder::computeHover(const lsp::HoverParams& params, const LSPCancellationToken& cancellationToken)
 {
     auto config = client->getConfiguration(rootUri);
 
@@ -776,24 +810,30 @@ std::optional<lsp::Hover> WorkspaceFolder::hover(const lsp::HoverParams& params,
     }
     else
     {
+        // A constant in a table, such as a variant of an enum, shows its value
+        auto index = node->as<Luau::AstExprIndexName>();
+        if (index && documentationLocation)
+            if (auto value = findConstantText(documentationLocation->moduleName, documentationLocation->location))
+                typeString = std::string(index->index.value) + ": " + typeString + " = " + *value;
         typeString = codeBlock("luau", typeString);
     }
 
     auto printLocationDocumentation = [&]()
     {
-        return documentationLocation ? printMoonwaveDocumentation(getComments(documentationLocation->moduleName, documentationLocation->location))
-                                     : std::string{};
+        return documentationLocation ? printDocumentationAtLocation(*this, *documentationLocation, *type) : std::string{};
     };
 
     std::string documentation = documentationLocationIsField ? printLocationDocumentation() : std::string{};
     if (documentation.empty() && documentationSymbol)
         documentation = printDocumentationForSymbol(*documentationSymbol).value_or("");
     if (documentation.empty())
-        documentation = getDocumentationForType(*type).value_or("");
+        documentation = getDocumentationForType(*type, /* includeFunctionDetails= */ true).value_or("");
     if (documentation.empty())
         documentation = getDocumentationForAstNode(moduleName, node, scope).value_or("");
     if (documentation.empty() && !documentationLocationIsField)
         documentation = printLocationDocumentation();
+    if (documentation.empty())
+        documentation = printMoonwaveDocumentation({}, findFunctionDetails(*type));
 
     if (!documentation.empty())
     {

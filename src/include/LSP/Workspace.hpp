@@ -13,6 +13,7 @@
 #include "LSP/WorkspaceFileResolver.hpp"
 #include "Luau/Common.h"
 #include "LSP/BrickadiaContent.hpp"
+#include "LSP/FunctionDetails.hpp"
 
 LUAU_FASTFLAG(LuauSolverV2)
 
@@ -177,7 +178,16 @@ public:
     std::optional<std::string> printParameterDocumentationForSymbol(
         const Luau::DocumentationSymbol& symbol, size_t paramIndex, bool hasSelfArgName = false) const;
     std::vector<std::string> getComments(const Luau::ModuleName& moduleName, const Luau::Location& node);
-    std::optional<std::string> getDocumentationForType(const Luau::TypeId ty);
+    /// The details of a function are found by following its code, so leave them out when many types are documented at once.
+    std::optional<std::string> getDocumentationForType(const Luau::TypeId ty, bool includeFunctionDetails = false);
+    /// Finds the parameters of a function, and the errors it can raise from its own code and that of the functions it calls.
+    /// Finds nothing for other types, and for functions without code, such as those in a definitions file.
+    FunctionDetails findFunctionDetails(const Luau::TypeId ty);
+    /// Modules that were checked without keeping the types inside them, which `findFunctionDetails` needed.
+    std::vector<Luau::ModuleName> modulesMissingTypes;
+    std::string getSourceText(const Luau::ModuleName& moduleName, const Luau::Location& location);
+    /// The literal that a table field or local variable always holds, as it is written in the code.
+    std::optional<std::string> findConstantText(const Luau::ModuleName& moduleName, const Luau::Location& nameLocation);
     std::optional<std::string> getDocumentationForTypeReference(const Luau::ModuleName& moduleName, const Luau::ScopePtr& scope,
         const std::optional<Luau::AstName>& prefix, const Luau::Name& typeName, bool forAutocomplete);
     std::optional<std::string> getDocumentationForAstNode(const Luau::ModuleName& moduleName, const Luau::AstNode* node, const Luau::ScopePtr scope);
@@ -198,6 +208,7 @@ public:
     lsp::CodeAction codeActionResolve(const lsp::CodeAction& action, const LSPCancellationToken& cancellationToken);
 
     std::optional<lsp::Hover> hover(const lsp::HoverParams& params, const LSPCancellationToken& cancellationToken);
+    std::optional<lsp::Hover> computeHover(const lsp::HoverParams& params, const LSPCancellationToken& cancellationToken);
 
     std::optional<lsp::SignatureHelp> signatureHelp(const lsp::SignatureHelpParams& params, const LSPCancellationToken& cancellationToken);
 

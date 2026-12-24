@@ -162,42 +162,44 @@ static std::vector<std::string> wrapText(const std::string& text, size_t width)
     return lines;
 }
 
-/// Prints parameter names and descriptions as a table.
+/// Prints names and descriptions, such as those of parameters, as a table. Leaves out a column that is empty in every row.
 /// Drawn with characters in a code block, because editors such as VS Code show Markdown tables in hovers without borders
-static std::string printParameterTable(const std::vector<std::pair<std::string, std::string>>& parameters)
+static std::string printTable(const std::vector<std::pair<std::string, std::string>>& rows)
 {
     // Fits in VS Code's narrowest hover with its default font
     constexpr size_t kMaxTableWidth = 60;
-    constexpr size_t kMinDescriptionWidth = 20;
+    constexpr size_t kMaxNameWidth = 33;
     // "│ " + " │ " + " │"
     constexpr size_t kBorderWidth = 7;
 
-    std::vector<std::pair<std::string, std::string>> rows{{"Name", "Description"}};
-    rows.insert(rows.end(), parameters.begin(), parameters.end());
-
-    size_t nameWidth = 0;
-    for (const auto& [name, _] : rows)
-        nameWidth = std::max(nameWidth, displayWidth(name));
-
-    size_t maxDescriptionWidth = kMaxTableWidth - std::min(kMaxTableWidth - kMinDescriptionWidth, nameWidth + kBorderWidth);
-    size_t descriptionWidth = 0;
-    std::vector<std::vector<std::string>> descriptions;
-    for (const auto& [_, description] : rows)
-        for (const auto& line : descriptions.emplace_back(wrapText(description, maxDescriptionWidth)))
-            descriptionWidth = std::max(descriptionWidth, displayWidth(line));
-
-    auto pad = [](const std::string& text, size_t width)
+    using Cells = std::vector<std::vector<std::string>>;
+    std::vector<Cells> columns;
+    std::vector<size_t> widths;
+    auto addColumn = [&](std::string std::pair<std::string, std::string>::*text, size_t maxWidth)
     {
-        return text + std::string(width - displayWidth(text), ' ');
+        Cells cells;
+        size_t width = 0;
+        for (const auto& row : rows)
+            for (const auto& line : cells.emplace_back(wrapText(row.*text, maxWidth)))
+                width = std::max(width, displayWidth(line));
+        if (width == 0)
+            return;
+        columns.push_back(std::move(cells));
+        widths.push_back(width);
     };
+    addColumn(&std::pair<std::string, std::string>::first, kMaxNameWidth);
+    addColumn(&std::pair<std::string, std::string>::second, kMaxTableWidth - kBorderWidth - (widths.empty() ? 0 : std::min(widths[0], kMaxNameWidth)));
+
     auto border = [&](const char* left, const char* middle, const char* right)
     {
         std::string result = left;
-        for (size_t i = 0; i < nameWidth + 2; ++i)
-            result += "─";
-        result += middle;
-        for (size_t i = 0; i < descriptionWidth + 2; ++i)
-            result += "─";
+        for (size_t column = 0; column < columns.size(); ++column)
+        {
+            if (column > 0)
+                result += middle;
+            for (size_t i = 0; i < widths[column] + 2; ++i)
+                result += "─";
+        }
         return result + right;
     };
 
@@ -206,8 +208,21 @@ static std::string printParameterTable(const std::vector<std::pair<std::string, 
     {
         if (row > 0)
             table += border("├", "┼", "┤") + "\n";
-        for (size_t line = 0; line < descriptions[row].size(); ++line)
-            table += "│ " + pad(line == 0 ? rows[row].first : "", nameWidth) + " │ " + pad(descriptions[row][line], descriptionWidth) + " │\n";
+
+        size_t lineCount = 0;
+        for (const auto& cells : columns)
+            lineCount = std::max(lineCount, cells[row].size());
+
+        for (size_t line = 0; line < lineCount; ++line)
+        {
+            for (size_t column = 0; column < columns.size(); ++column)
+            {
+                const auto& cell = columns[column][row];
+                auto text = line < cell.size() ? cell[line] : "";
+                table += "│ " + text + std::string(widths[column] - displayWidth(text) + 1, ' ');
+            }
+            table += "│\n";
+        }
     }
     return codeBlock("text", table + border("└", "┴", "┘"));
 }
@@ -281,7 +296,7 @@ static std::optional<std::string> printDocumentationImpl(const Luau::Documentati
                             continue;
                         rows.emplace_back(param.name, paramDoc);
                     }
-                    result += "\n" + printParameterTable(rows);
+                    result += "\n" + printTable(rows);
                 }
 
                 bool hasReturnDocs = false;
@@ -392,9 +407,9 @@ std::optional<std::string> printParameterDocumentation(
     return std::nullopt;
 }
 
-std::string printMoonwaveDocumentation(const std::vector<std::string>& comments)
+std::string printMoonwaveDocumentation(const std::vector<std::string>& comments, const FunctionDetails& function)
 {
-    if (comments.empty())
+    if (comments.empty() && function.parameters.empty() && function.errors.empty())
         return "";
 
     std::string result;
@@ -489,10 +504,12 @@ std::string printMoonwaveDocumentation(const std::vector<std::string>& comments)
         }
     }
 
-    if (!params.empty())
+    if (!params.empty() || !function.parameters.empty())
     {
         result += "\n\n**Parameters**\n";
         std::vector<std::pair<std::string, std::string>> rows;
+        for (const auto& parameter : function.parameters)
+            rows.emplace_back(parameter.type.empty() ? parameter.name : parameter.name + ": " + parameter.type, "");
         for (auto& param : params)
         {
             auto paramText = param.substr(7);
@@ -504,9 +521,18 @@ std::string printMoonwaveDocumentation(const std::vector<std::string>& comments)
             if (Luau::startsWith(description, "|"))
                 description.erase(0, 1);
 
-            rows.emplace_back(paramText.substr(0, space), description);
+            auto name = paramText.substr(0, space);
+            auto known = std::find_if(function.parameters.begin(), function.parameters.end(),
+                [&](const auto& parameter)
+                {
+                    return parameter.name == name;
+                });
+            if (known != function.parameters.end())
+                rows[known - function.parameters.begin()].second = description;
+            else
+                rows.emplace_back(name, description);
         }
-        result += "\n" + printParameterTable(rows);
+        result += "\n" + printTable(rows);
     }
 
     if (!returns.empty())
@@ -531,27 +557,40 @@ std::string printMoonwaveDocumentation(const std::vector<std::string>& comments)
         }
     }
 
-    if (!throws.empty())
+    std::vector<std::pair<std::string, std::string>> errors;
+    for (auto& thr : throws)
     {
-        result += "\n\n**Throws**\n";
-        for (auto& thr : throws)
+        // The name and description can be separated by a pipe or two dashes: `@error name | description`
+        auto description = thr.substr(7);
+        std::string name;
+        for (std::string delimiter : {" | ", " -- "})
         {
-            auto throwText = thr.substr(7);
-
-            // Parse throw type
-            auto throwType = throwText;
-            if (auto delim = throwText.find(" --"); delim != std::string::npos)
+            if (auto delim = description.find(delimiter); delim != std::string::npos)
             {
-                throwType = throwText.substr(0, delim);
-                throwText = throwText.substr(delim);
+                name = description.substr(0, delim);
+                description.erase(0, delim + delimiter.size());
+                break;
             }
-
-            if (!throwType.empty() && throwType != throwText)
-                result += "\n- `" + throwType + "`" + throwText;
-            else
-                result += "\n- " + throwText;
         }
+        trim(name);
+        trim(description);
+        errors.emplace_back(name, description);
     }
+
+    const size_t taggedCount = errors.size();
+    for (const auto& raised : function.errors)
+    {
+        auto isTagged = std::any_of(errors.begin(), errors.begin() + taggedCount,
+            [&](const auto& error)
+            {
+                return error.first.empty() ? error.second == raised.description : error.first == raised.name;
+            });
+        if (!isTagged)
+            errors.emplace_back(raised.name, raised.description);
+    }
+
+    if (!errors.empty())
+        result += "\n\n**Errors**\n\n" + printTable(errors);
 
     return result;
 }
@@ -813,12 +852,13 @@ std::vector<std::string> WorkspaceFolder::getComments(const Luau::ModuleName& mo
     return comments;
 }
 
-std::optional<std::string> WorkspaceFolder::getDocumentationForType(const Luau::TypeId ty)
+std::optional<std::string> WorkspaceFolder::getDocumentationForType(const Luau::TypeId ty, bool includeFunctionDetails)
 {
     auto followedTy = Luau::follow(ty);
     if (auto ftv = Luau::get<Luau::FunctionType>(followedTy); ftv && ftv->definition && ftv->definition->definitionModuleName)
     {
-        return printMoonwaveDocumentation(getComments(ftv->definition->definitionModuleName.value(), ftv->definition->definitionLocation));
+        auto comments = getComments(ftv->definition->definitionModuleName.value(), ftv->definition->definitionLocation);
+        return printMoonwaveDocumentation(comments, includeFunctionDetails && !comments.empty() ? findFunctionDetails(followedTy) : FunctionDetails{});
     }
     else if (auto ttv = Luau::get<Luau::TableType>(followedTy); ttv && !ttv->definitionModuleName.empty())
     {
