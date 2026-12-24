@@ -15,6 +15,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Hovering `error` now explains each level
 - Enums and their variants, such as `Enum.BrickMaterial.Plastic`, now have their own colors, in code and in comments
 - VS Code: names in backticks in the text of a hover now have the same colors as in code, taken from the active theme
+- Paths of scripts in backticks inside comments, such as `` `server.luau` `` or `` `define/define.luau` ``, now have the color of a string
 - Constants, such as `BASE_SIZE`, now have the same color in comments as in code
 - Globals from Brickadia's definitions, such as `Enum` and `Vector3i`, are now colored as built in
 - VS Code: pressing Enter in a `---` or `--` comment now continues it on the next line, unless the line has no text
@@ -25,6 +26,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Changed
 
+- VS Code: this fork now has its own name, publisher and ID (`gameboard-dev.brickadia-luau-fork`), and stays off while the official extension is on
 - Documentation now lists parameters as code, so that their types are colored, with descriptions as comments. When hovering a function, their names and types come from the function itself, so `@param` is only needed to describe one. In a comment, the name and description can be separated by a pipe: `@param name | description`
 
 ### Fixed

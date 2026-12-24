@@ -107,7 +107,8 @@ jobs:
         run: |
           gh release create "$TAG_NAME" artifacts/* \
             --repo "$GITHUB_REPOSITORY" \
-            --title "$TAG_NAME" \
+            --title "Brickadia Luau (Gameboard Fork) $TAG_NAME" \
+            --notes "Unofficial fork, not made or supported by Brickadia. The official version is at https://github.com/Brickadia/luau-lsp." \
             --generate-notes
 
   publish-marketplace:
