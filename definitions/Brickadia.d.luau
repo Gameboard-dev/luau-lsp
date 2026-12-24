@@ -3291,9 +3291,8 @@ declare extern type BrickType extends Asset with
 	read asset: BrickAsset
 
 	--- HALF the brick's size in grid units.
-	--- * 1 stud = 10 grid units
-	--- * 1 microbrick = 2 grid units
 	--- Essentially the size in microbricks.
+	--- * 1 microbrick = 2 grid units.
 	read halfSize: Vector3i
 end
 
