@@ -1071,7 +1071,7 @@ TEST_CASE_FIXTURE(Fixture, "includes_documentation_when_hovering_over_class_type
     auto result = workspace.hover(params, nullptr);
     REQUIRE(result);
     CHECK_EQ(
-        result->contents.value, codeBlock("luau", "type DocumentedClass = DocumentedClass") + kDocumentationBreaker + "This is a documented class\n");
+        result->contents.value, codeBlock("luau", "type DocumentedClass") + kDocumentationBreaker + "This is a documented class\n");
 }
 
 TEST_CASE_FIXTURE(Fixture, "includes_documentation_when_hovering_over_variable_with_class_type")

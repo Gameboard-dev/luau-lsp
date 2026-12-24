@@ -1588,6 +1588,32 @@ local _ = _exec; local _ = helpers
     CHECK(keyHover->contents.value.find("ComponentType?") != std::string::npos);
 }
 
+TEST_CASE("generated_types_and_their_aliases_are_documented_on_hover")
+{
+    BrickadiaContentFixture f("mymod", ".types", kSharedRuntimeDefs);
+    f.tempDir.write_child("mymod/Meta/Bundle.json", R"({"type":"Mod","modId":"mymod","dependencies":[]})");
+    f.openDoc("mymod/define/define.luau", R"(
+        Content.Component.Define("mymod:wip", { fields = { { name = "count", type = "integer" } } })
+    )");
+
+    Uri uri = f.openDoc("mymod/server/alias.luau", R"(--!strict
+--- My own words.
+type Mine = WipType
+type Plain = WipType
+local a: Mine?, b: Plain?, c: Wip?
+)");
+    auto hover = [&](size_t line, size_t character)
+    {
+        auto result = f.workspace->hover(lsp::HoverParams{lsp::TextDocumentIdentifier{uri}, lsp::Position{line, character}}, nullptr);
+        return result ? result->contents.value : "";
+    };
+
+    CHECK_EQ(hover(2, 13), codeBlock("luau", "type WipType extends ComponentType") + kDocumentationBreaker + "The Component `mymod:wip`.\n");
+    CHECK_EQ(hover(4, 9), codeBlock("luau", "type Mine = WipType") + kDocumentationBreaker + "My own words.\n");
+    CHECK_EQ(hover(4, 19), codeBlock("luau", "type Plain = WipType") + kDocumentationBreaker + "The Component `mymod:wip`.\n");
+    CHECK_EQ(hover(4, 30), codeBlock("luau", "type Wip extends ScriptComponent") + kDocumentationBreaker + "An instance of the Component `mymod:wip`.\n");
+}
+
 TEST_CASE("brickadia_prefab_content_define_and_get")
 {
     BrickadiaContentFixture f("mymod", ".types", kSharedRuntimeDefs);

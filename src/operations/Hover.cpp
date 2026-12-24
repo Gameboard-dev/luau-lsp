@@ -297,6 +297,18 @@ static std::string toStringTypeFun(const std::string typeName, const Luau::TypeF
     return output;
 }
 
+/// Prints what a type name stands for, such as `type Name = { ... }`. A type declared by the game shows what it extends.
+static std::string toStringNamedType(const std::string& typeName, const Luau::TypeFun& typeFun, Luau::TypeId type, Luau::ToStringOptions& opts)
+{
+    if (auto externType = Luau::get<Luau::ExternType>(type); externType && externType->name == typeName)
+    {
+        // Every type extends the root type, so it isn't shown
+        auto parent = externType->parent ? Luau::get<Luau::ExternType>(Luau::follow(*externType->parent)) : nullptr;
+        return "type " + typeName + (parent && parent->parent ? " extends " + parent->name : "");
+    }
+    return "type " + toStringTypeFun(typeName, typeFun) + " = " + toStringOwnFields(type, opts);
+}
+
 struct DocumentationLocation
 {
     Luau::ModuleName moduleName;
@@ -346,7 +358,7 @@ std::string WorkspaceFolder::hoverTypeInComment(
     auto type = Luau::follow(resolved.typeFun.type);
     auto typeName = resolved.prefix ? *resolved.prefix + "." + reference.name : reference.name;
     auto opts = createToStringOptions(client->getConfiguration(rootUri), resolved.scope);
-    auto contents = codeBlock("luau", "type " + toStringTypeFun(typeName, resolved.typeFun) + " = " + toStringOwnFields(type, opts));
+    auto contents = codeBlock("luau", toStringNamedType(typeName, resolved.typeFun, type, opts));
 
     std::string documentation;
     if (type->documentationSymbol)
@@ -782,7 +794,7 @@ std::optional<lsp::Hover> WorkspaceFolder::computeHover(const lsp::HoverParams& 
     else if (typeAliasInformation)
     {
         auto [typeName, typeFun] = typeAliasInformation.value();
-        typeString = codeBlock("luau", "type " + toStringTypeFun(typeName, typeFun) + " = " + typeString);
+        typeString = codeBlock("luau", toStringNamedType(typeName, typeFun, *type, opts));
     }
     else if (tableKeyName)
     {
@@ -859,6 +871,9 @@ std::optional<lsp::Hover> WorkspaceFolder::computeHover(const lsp::HoverParams& 
     };
 
     std::string documentation = documentationLocationIsField ? printLocationDocumentation() : std::string{};
+    // What is written above a type alias is more specific than what describes the type it stands for
+    if (documentation.empty() && typeAliasInformation)
+        documentation = getDocumentationForAstNode(moduleName, node, scope).value_or("");
     if (documentation.empty() && documentationSymbol)
         documentation = printDocumentationForSymbol(*documentationSymbol).value_or("");
     if (documentation.empty())
