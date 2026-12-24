@@ -62,6 +62,7 @@ target_sources(Luau.LanguageServer PRIVATE
         src/CommentReferences.cpp
         src/DocumentationParser.cpp
         src/FunctionDetails.cpp
+        src/StandardLibrary.cpp
         src/LuauExt.cpp
         src/LuauFileUtils.cpp
         src/IostreamHelpers.cpp

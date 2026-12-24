@@ -1,5 +1,6 @@
 #include "doctest.h"
 #include "Fixture.h"
+#include "LuauFileUtils.hpp"
 
 #include "LSP/IostreamHelpers.hpp"
 
@@ -849,5 +850,106 @@ TEST_CASE_FIXTURE(Fixture, "member_of_a_required_module_in_a_comment_goes_to_its
     CHECK_EQ(result[0].range.start.line, 3);
 }
 
+TEST_CASE_FIXTURE(Fixture, "go_to_definition_of_a_standard_library_function_error")
+{
+    auto [source, marker] = sourceWithMarker(R"(
+        er|ror("message")
+    )");
+    auto uri = newDocument("main.luau", source);
+
+    lsp::DefinitionParams params;
+    params.textDocument = lsp::TextDocumentIdentifier{uri};
+    params.position = marker;
+
+    auto result = workspace.gotoDefinition(params, nullptr);
+    REQUIRE_EQ(result.size(), 1);
+    CHECK_EQ(result[0].uri, getStandardLibraryUri());
+    CHECK(workspace.isDefinitionFile(result[0].uri));
+
+    auto text = Luau::FileUtils::readFile(result[0].uri.fsPath());
+    REQUIRE(text);
+    auto lines = Luau::split(*text, '\n');
+    auto line = std::string(lines[result[0].range.start.line]);
+    CAPTURE(line);
+    CHECK_EQ(line.find("declare function error<T>(message: T, level: number?): never"), 0);
+    CHECK_EQ(line.substr(result[0].range.start.character, result[0].range.end.character - result[0].range.start.character), "error");
+}
+
+TEST_CASE_FIXTURE(Fixture, "go_to_definition_of_a_standard_library_member_floor")
+{
+    auto [source, marker] = sourceWithMarker(R"(
+        print(math.fl|oor(1.5))
+    )");
+    auto uri = newDocument("main.luau", source);
+
+    lsp::DefinitionParams params;
+    params.textDocument = lsp::TextDocumentIdentifier{uri};
+    params.position = marker;
+
+    auto result = workspace.gotoDefinition(params, nullptr);
+    REQUIRE_EQ(result.size(), 1);
+    CHECK_EQ(result[0].uri, getStandardLibraryUri());
+    CHECK(workspace.isDefinitionFile(result[0].uri));
+
+    auto text = Luau::FileUtils::readFile(result[0].uri.fsPath());
+    REQUIRE(text);
+    auto lines = Luau::split(*text, '\n');
+    auto line = std::string(lines[result[0].range.start.line]);
+    CAPTURE(line);
+    CHECK_EQ(line.find("\tfloor: "), 0);
+    CHECK_EQ(line.substr(result[0].range.start.character, result[0].range.end.character - result[0].range.start.character), "floor");
+}
+
+TEST_CASE_FIXTURE(Fixture, "go_to_definition_of_a_string_method_format")
+{
+    auto [source, marker] = sourceWithMarker(R"(
+        local message = "a %s"
+        print(message:for|mat("b"))
+    )");
+    auto uri = newDocument("main.luau", source);
+
+    lsp::DefinitionParams params;
+    params.textDocument = lsp::TextDocumentIdentifier{uri};
+    params.position = marker;
+
+    auto result = workspace.gotoDefinition(params, nullptr);
+    REQUIRE_EQ(result.size(), 1);
+    CHECK_EQ(result[0].uri, getStandardLibraryUri());
+    CHECK(workspace.isDefinitionFile(result[0].uri));
+
+    auto text = Luau::FileUtils::readFile(result[0].uri.fsPath());
+    REQUIRE(text);
+    auto lines = Luau::split(*text, '\n');
+    auto line = std::string(lines[result[0].range.start.line]);
+    CAPTURE(line);
+    CHECK_EQ(line.find("\tformat: "), 0);
+    CHECK_EQ(line.substr(result[0].range.start.character, result[0].range.end.character - result[0].range.start.character), "format");
+}
+
+TEST_CASE_FIXTURE(Fixture, "go_to_definition_in_a_comment_of_a_standard_library_member_floor")
+{
+    auto [source, marker] = sourceWithMarker(R"(
+        -- See `math.fl|oor`
+        local x = 1
+    )");
+    auto uri = newDocument("main.luau", source);
+
+    lsp::DefinitionParams params;
+    params.textDocument = lsp::TextDocumentIdentifier{uri};
+    params.position = marker;
+
+    auto result = workspace.gotoDefinition(params, nullptr);
+    REQUIRE_EQ(result.size(), 1);
+    CHECK_EQ(result[0].uri, getStandardLibraryUri());
+    CHECK(workspace.isDefinitionFile(result[0].uri));
+
+    auto text = Luau::FileUtils::readFile(result[0].uri.fsPath());
+    REQUIRE(text);
+    auto lines = Luau::split(*text, '\n');
+    auto line = std::string(lines[result[0].range.start.line]);
+    CAPTURE(line);
+    CHECK_EQ(line.find("\tfloor: "), 0);
+    CHECK_EQ(line.substr(result[0].range.start.character, result[0].range.end.character - result[0].range.start.character), "floor");
+}
 
 TEST_SUITE_END();

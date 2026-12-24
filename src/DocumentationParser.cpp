@@ -20,6 +20,15 @@ Luau::FunctionParameterDocumentation parseDocumentationParameter(const json& j)
     return Luau::FunctionParameterDocumentation{name, documentation};
 }
 
+/// Explains the levels of `error`, which the documentation files only mention
+static constexpr const char* kErrorLevels = R"(
+
+The levels, for a message that is text:
+- `0`: adds nothing to the message
+- `1` (default): adds the file and line that called `error`
+- `2`: adds the file and line that called the function that called `error`
+- `3` and up: goes one caller further for each level)";
+
 void parseDocumentation(const std::vector<std::string>& documentationFiles, Luau::DocumentationDatabase& database, const Client* client)
 {
     if (documentationFiles.empty())
@@ -63,6 +72,8 @@ void parseDocumentation(const std::vector<std::string>& documentationFiles, Luau
                     std::string codeSample;
                     if (info.contains("documentation"))
                         info.at("documentation").get_to(documentation);
+                    if (symbol == "@luau/global/error")
+                        documentation += kErrorLevels;
                     if (info.contains("learn_more_link"))
                         info.at("learn_more_link").get_to(learnMoreLink);
                     if (info.contains("code_sample"))

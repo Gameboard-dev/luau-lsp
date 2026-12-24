@@ -231,6 +231,8 @@ lsp::DefinitionResult WorkspaceFolder::gotoDefinition(const lsp::DefinitionParam
         if (binding.location.begin == Luau::Position{0, 0} && binding.location.end == Luau::Position{0, 0})
         {
             addAll(findDeclaredLocations(*textDocument, name, /* isType: */ false));
+            if (result.empty())
+                addAll(gotoStandardLibrary(binding.documentationSymbol));
             return;
         }
 
@@ -287,6 +289,8 @@ lsp::DefinitionResult WorkspaceFolder::gotoDefinition(const lsp::DefinitionParam
                 addBinding(value->binding, reference->name);
             else
                 addLocations(findLocationsForProperties(value->properties));
+            if (result.empty() && !value->properties.empty())
+                addAll(gotoStandardLibrary(value->properties[0].property.documentationSymbol));
         }
         return result;
     }
@@ -306,6 +310,8 @@ lsp::DefinitionResult WorkspaceFolder::gotoDefinition(const lsp::DefinitionParam
     if (auto expr = node->asExpr())
     {
         addLocations(findLocationsForExpr(module, expr, position));
+        if (result.empty())
+            addAll(gotoStandardLibrary(Luau::getDocumentationSymbolAtPosition(*sourceModule, *module, position)));
     }
     else if (auto reference = node->as<Luau::AstTypeReference>())
     {

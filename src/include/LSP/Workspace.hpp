@@ -34,6 +34,9 @@ struct CommentReference;
 struct ResolvedCommentType;
 struct ResolvedCommentValue;
 
+/// Where the declarations of the standard library are written
+const Uri& getStandardLibraryUri();
+
 class WorkspaceFolder
 {
 public:
@@ -166,6 +169,9 @@ private:
     std::unordered_set<std::string> runtimeReservedTypeNames;
     std::string lastRuntimeOverlaySource;
     Luau::ScopePtr runtimeOverlayScope;
+    /// Filled when something in the standard library is first looked up.
+    std::unordered_map<Luau::DocumentationSymbol, lsp::Range> standardLibraryLocations;
+    std::string standardLibraryText;
     void endAutocompletion(const lsp::CompletionParams& params);
     void suggestImports(const Luau::ModuleName& moduleName, const Luau::Position& position, const ClientConfiguration& config,
         const TextDocument& textDocument, std::vector<lsp::CompletionItem>& result, bool completingTypeReferencePrefix = true);
@@ -219,6 +225,8 @@ public:
         const ResolvedCommentValue& resolved);
     /// Finds where a definitions file declares a type or a global that the given module can use.
     std::vector<lsp::Location> findDeclaredLocations(const TextDocument& textDocument, const std::string& name, bool isType);
+    /// Finds a part of Luau's standard library in a file of declarations that is written for this, as Luau itself has none.
+    std::vector<lsp::Location> gotoStandardLibrary(const std::optional<Luau::DocumentationSymbol>& documentationSymbol);
     /// Converts a location in a module, which may be a definitions file.
     std::vector<lsp::Location> resolveModuleLocation(
         const Luau::ModuleName& moduleName, const Luau::Location& location, const Uri& requestedFrom);
