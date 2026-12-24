@@ -1633,10 +1633,45 @@ TEST_CASE_FIXTURE(Fixture, "names_in_the_text_of_a_hover_are_colored_if_the_clie
     CHECK_NE(result->contents.value.find("Uses <code><span style=\"color:var(--luau-variable-readonly);\">SIZE</span></code>, "
                                          "<code><span style=\"color:var(--luau-type);\">Foo</span>."
                                          "<span style=\"color:var(--luau-property);\">x</span></code>, "
-                                         "`missing`, ``Foo`` and `a<b>` in &lt;b>."),
+                                         "`missing`, ``Foo`` and <code>a&#60;b&#62;</code> in &lt;b>."),
         std::string::npos);
     CHECK_NE(result->contents.value.find("`Foo` <b>"), std::string::npos);
     CHECK(Luau::startsWith(result->contents.value, "<!--luau-colors-->"));
+}
+
+TEST_CASE_FIXTURE(Fixture, "html_in_comments_cannot_pose_as_code_in_colored_hovers")
+{
+    // Each comment has code that Markdown finds elsewhere than a line by line search does
+    const std::vector<std::string> comments{
+        "--- `Foo` `a\n--- b` <img> `c",
+        "--- `Foo`\n--- - ```\n---   a\n---   ```\n--- <img>",
+        "--- `Foo`\n--- - a\n---   ```\n--- <img>",
+        "--- `Foo`\n--- > ```\n--- <img>",
+        "--- `Foo`\n--- ~~~\n--- ```\n--- ~~~\n--- <img>",
+        "--- `Foo` <http://a`b> <img> `c",
+        "--- `Foo`\n---\n--- a | b | c\n--- - | - | -\n--- ` | <img> | `",
+        "--- <!--luau-colors--><!--luau-colors--><img>",
+    };
+
+    client->coloredHover = true;
+    for (size_t i = 0; i < comments.size(); ++i)
+    {
+        // Not with a marker, as tables also have that character
+        const std::string source = "type Foo = number\n" + comments[i] + "\nlocal function run() end\n";
+        lsp::HoverParams params;
+        params.textDocument = lsp::TextDocumentIdentifier{newDocument("main" + std::to_string(i) + ".luau", source)};
+        params.position = lsp::Position{static_cast<size_t>(std::count(source.begin(), source.end(), '\n')) - 1, 16};
+        auto result = workspace.hover(params, nullptr);
+        REQUIRE(result);
+        CAPTURE(result->contents.value);
+
+        CHECK_NE(result->contents.value.find("img"), std::string::npos);
+
+        // Without the start that turns on HTML, all of it is shown as text
+        const auto& contents = result->contents.value;
+        CHECK((!Luau::startsWith(contents, "<!--luau-colors-->") || contents.find("<img>") == std::string::npos));
+    }
+    client->coloredHover = false;
 }
 
 TEST_CASE_FIXTURE(Fixture, "html_in_comments_is_shown_as_text_in_colored_hovers")
@@ -1650,7 +1685,6 @@ TEST_CASE_FIXTURE(Fixture, "html_in_comments_is_shown_as_text_in_colored_hovers"
         --- <ok3>
         --- ````
         --- <i3>
-        ---     ```
         --- <i4>
         --- ```a`<i5>
         --- <i6>
@@ -1673,7 +1707,7 @@ TEST_CASE_FIXTURE(Fixture, "html_in_comments_is_shown_as_text_in_colored_hovers"
     for (const std::string tag : {"i1", "i3", "i4", "i5", "i6"})
         CHECK_NE(result->contents.value.find("&lt;" + tag + ">"), std::string::npos);
     CHECK_NE(result->contents.value.find("&lt;httpx i2>"), std::string::npos);
-    for (const std::string text : {"`<ok1>`", "`<ok2>`", "<ok3>", "<https://a.b>"})
+    for (const std::string text : {"<code>&#60;ok1&#62;</code>", "<code>&#60;ok2&#62;</code>", "<ok3>", "<https://a.b>"})
         CHECK_NE(result->contents.value.find(text), std::string::npos);
 
     // Nothing has a color here, so the client must not show HTML

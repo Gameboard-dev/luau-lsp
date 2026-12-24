@@ -505,7 +505,43 @@ static std::string printColoredReference(const std::string& line, const std::vec
 /// Starts a hover that has colors. The client only shows HTML if it is at the very start, where text from comments can't be.
 static const std::string kColoredHover = "<!--luau-colors-->";
 
-/// Colors the names in backticks that exist in one of the scopes, which are tried in order
+/// Prints code with character references, which are never read as HTML or Markdown wherever they are
+static std::string printEscapedCode(std::string_view code)
+{
+    std::string result = "<code>";
+    for (char c : code)
+    {
+        const auto byte = static_cast<unsigned char>(c);
+        if (byte < 0x80 && ispunct(byte))
+            result += "&#" + std::to_string(byte) + ";";
+        else
+            result += c;
+    }
+    return result + "</code>";
+}
+
+/// Whether a line could start a code block that isn't at the start of the line, such as in a list, or that uses `~~~`.
+/// Where those end depends on the text around them.
+static bool hasNestedCodeBlock(const std::string& line)
+{
+    const auto begin = line.find_first_not_of(" \t>*+-.)0123456789");
+    if (begin == std::string::npos)
+        return false;
+    if (line.compare(begin, 3, "~~~") == 0)
+        return true;
+    return begin > 0 && line.compare(begin, 3, "```") == 0 && line.find('`', line.find_first_not_of('`', begin)) == std::string::npos;
+}
+
+/// Removes what only the server may start a hover with
+static std::string withoutColors(std::string_view markdown)
+{
+    while (Luau::startsWith(markdown, kColoredHover))
+        markdown.remove_prefix(kColoredHover.size());
+    return std::string(markdown);
+}
+
+/// Colors the names in backticks that exist in one of the scopes, which are tried in order.
+/// Leaves out the colors, which need HTML, if it isn't certain where the code blocks are.
 static std::string colorReferences(const std::string& markdown, const std::vector<Luau::ScopePtr>& scopes)
 {
     std::string result;
@@ -524,6 +560,11 @@ static std::string colorReferences(const std::string& markdown, const std::vecto
         }
     };
 
+    // Markdown also ends a line at a carriage return
+    for (size_t i = 0; i < markdown.size(); ++i)
+        if (markdown[i] == '\r' && (i + 1 == markdown.size() || markdown[i + 1] != '\n'))
+            return withoutColors(markdown);
+
     const auto lines = Luau::split(markdown, '\n');
     for (const auto& part : lines)
     {
@@ -536,6 +577,8 @@ static std::string colorReferences(const std::string& markdown, const std::vecto
         const auto ticksEnd = std::min(line.find_first_not_of('`', indent), line.size());
         const auto ticks = indent <= 3 ? ticksEnd - indent : 0;
         const bool isInCodeBlock = codeBlockTicks > 0;
+        if (!isInCodeBlock && hasNestedCodeBlock(line))
+            return withoutColors(markdown);
         const bool opens = !isInCodeBlock && ticks >= 3 && line.find('`', ticksEnd) == std::string::npos;
         const bool closes = isInCodeBlock && ticks >= codeBlockTicks && line.find_first_not_of(" \t\r", ticksEnd) == std::string::npos;
         if (opens)
@@ -586,13 +629,19 @@ static std::string colorReferences(const std::string& markdown, const std::vecto
                 ++reference;
             }
             isColored = isColored || !tokens.empty();
-            result += tokens.empty() ? line.substr(begin, position - begin) : printColoredReference(line, tokens);
+            const auto code = line.substr(begin, position - begin);
+            if (!tokens.empty())
+                result += printColoredReference(line, tokens);
+            else if (end != std::string::npos && code.find('<') != std::string::npos)
+                result += printEscapedCode(std::string_view(line).substr(contentBegin, end - contentBegin));
+            else
+                result += code;
         }
         escape(line, position, line.size());
     }
     if (isColored)
         return kColoredHover + result;
-    return Luau::startsWith(markdown, kColoredHover) ? markdown.substr(kColoredHover.size()) : markdown;
+    return withoutColors(markdown);
 }
 
 std::vector<Luau::ScopePtr> WorkspaceFolder::findHoverScopes(

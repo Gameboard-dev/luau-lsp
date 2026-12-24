@@ -57,12 +57,14 @@ jobs:
         run: |
           cmake --build build --config Release --target Luau.LanguageServer.CLI Luau.LanguageServer.Test --parallel 4
 
-      - name: Run Brickadia tests
+      - name: Run tests
         shell: pwsh
         run: |
-          & "${{ matrix.test_binary }}" --test-suite=BrickadiaContent
-          & "${{ matrix.test_binary }}" --test-suite=ContentEnvironment
-          & "${{ matrix.test_binary }}" --test-suite=LanguageServer
+          # PowerShell only fails for the last command by itself
+          & "${{ matrix.test_binary }}"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "${{ matrix.test_binary }}" --new-solver
+          exit $LASTEXITCODE
 
       - name: Pack VSIX
         shell: pwsh
