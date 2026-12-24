@@ -444,6 +444,20 @@ TEST_CASE("print_moonwave_documentation_with_tags_over_several_lines")
                             "\n- the sum of both");
 }
 
+TEST_CASE("print_moonwave_documentation_ends_a_list_at_a_line_that_is_not_indented")
+{
+    CHECK_EQ(printMoonwaveDocumentation({"Sizes:", "* 1 stud", "* 1 plate", "After the list.", "Same paragraph."}),
+        "Sizes:\n* 1 stud\n* 1 plate\n\nAfter the list.\nSame paragraph.\n");
+    CHECK_EQ(printMoonwaveDocumentation({"1. First", "After the list."}), "1. First\n\nAfter the list.\n");
+
+    // Indented lines continue the item
+    CHECK_EQ(printMoonwaveDocumentation({"- A long", "  item", "After."}), "- A long\n  item\n\nAfter.\n");
+
+    // Neither emphasis nor code is a list
+    CHECK_EQ(printMoonwaveDocumentation({"*Note* this", "text"}), "*Note* this\ntext\n");
+    CHECK_EQ(printMoonwaveDocumentation({"```", "- 1", "x", "```"}), "```\n- 1\nx\n```\n");
+}
+
 TEST_CASE_FIXTURE(Fixture, "print_throws_info")
 {
     auto result = check(R"(

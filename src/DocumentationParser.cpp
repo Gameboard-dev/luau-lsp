@@ -393,6 +393,13 @@ std::optional<std::string> printParameterDocumentation(
     return std::nullopt;
 }
 
+/// Whether a line starts a list item, such as `* item`, `- item` or `1. item`
+static bool isListItem(const std::string& line)
+{
+    static const std::regex kListItem(R"(^\s*([*+-]|\d+[.)])\s)");
+    return std::regex_search(line, kListItem);
+}
+
 std::string printMoonwaveDocumentation(const std::vector<std::string>& comments, const FunctionDetails& function)
 {
     if (comments.empty() && function.parameters.empty() && function.errors.empty())
@@ -406,6 +413,10 @@ std::string printMoonwaveDocumentation(const std::vector<std::string>& comments,
 
     // The tag that the following lines belong to, until a blank line or another tag
     std::string* continuedTag = nullptr;
+
+    // How far the list item that the following lines belong to is indented, until a blank line or a line that isn't indented further
+    std::optional<size_t> listItemIndent;
+    bool inCodeBlock = false;
 
     for (auto& comment : comments)
     {
@@ -465,7 +476,28 @@ std::string printMoonwaveDocumentation(const std::vector<std::string>& comments,
             // Ignore
             continue;
         else
+        {
+            const size_t indent = comment.find_first_not_of(" \t\r\n");
+            const bool isCodeFence = indent != std::string::npos && comment.compare(indent, 3, "```") == 0;
+
+            if (!inCodeBlock)
+            {
+                if (indent == std::string::npos)
+                    listItemIndent = std::nullopt;
+                else if (isListItem(comment))
+                    listItemIndent = indent;
+                else if (listItemIndent && indent <= *listItemIndent)
+                {
+                    // Markdown would add this line to the list item, unless a blank line separates them
+                    result += "\n";
+                    listItemIndent = std::nullopt;
+                }
+            }
+            if (isCodeFence)
+                inCodeBlock = !inCodeBlock;
+
             result += comment + "\n";
+        }
     }
 
     if (!fields.empty())
