@@ -807,6 +807,9 @@ std::vector<Luau::Comment> getCommentLocations(const Luau::SourceModule* module,
 /// Performs transformations so that the comments are normalised to lines inside of it (i.e., trimming whitespace, removing comment start/end)
 std::vector<std::string> WorkspaceFolder::getComments(const Luau::ModuleName& moduleName, const Luau::Location& node)
 {
+    if (auto original = findOverlaidProperty(moduleName, node))
+        return getComments(original->packageName, original->property->location);
+
     Luau::SourceModule* sourceModule;
     TextDocumentPtr textDocument{nullptr};
 

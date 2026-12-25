@@ -300,6 +300,16 @@ public:
     std::optional<std::string> getDefinitionsEnvironment(const std::string& packageName) const;
     /// Finds what declares a type or a global in the definitions files of an environment
     std::optional<Declaration> findDeclaration(const std::optional<std::string>& environment, const std::string& name, bool isType) const;
+    struct DeclaredProperty
+    {
+        std::string packageName;
+        const Luau::AstTableProp* property;
+    };
+    /// The runtime overlay replaces `Content` to know the IDs of a package. Given a location in the overlay, such as that of `Get`,
+    /// finds the property in the game's own declaration of `Content`, which has the documentation.
+    std::optional<DeclaredProperty> findOverlaidProperty(const Luau::ModuleName& moduleName, const Luau::Location& location) const;
+    /// Prints how the game declares a registry, such as `Content.ChatCommand`, given its location in the overlay
+    std::optional<std::string> printOverlaidRegistry(const Luau::ModuleName& moduleName, const Luau::Location& location);
     /// Finds where a definitions file declares a type or a global that the given module can use
     std::vector<lsp::Location> findDeclaredLocations(const TextDocument& textDocument, const std::string& name, bool isType);
     std::optional<lsp::Hover> hoverDefinitionsFile(const lsp::HoverParams& params);

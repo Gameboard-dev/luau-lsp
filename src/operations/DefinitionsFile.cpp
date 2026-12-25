@@ -77,6 +77,84 @@ std::optional<WorkspaceFolder::Declaration> WorkspaceFolder::findDeclaration(
     return std::nullopt;
 }
 
+/// Reads the type of a global that is declared as a table, such as `Content`
+static const Luau::AstTypeTable* getDeclaredTable(const Luau::AstStat* stat)
+{
+    auto global = stat->as<Luau::AstStatDeclareGlobal>();
+    return global ? global->type->as<Luau::AstTypeTable>() : nullptr;
+}
+
+static const Luau::AstTableProp* findProperty(const Luau::AstTypeTable* table, const Luau::AstName& name)
+{
+    if (table)
+        for (const auto& prop : table->props)
+            // The names come from different files, so they aren't the same pointer
+            if (std::string_view(prop.name.value) == name.value)
+                return &prop;
+    return nullptr;
+}
+
+std::optional<WorkspaceFolder::DeclaredProperty> WorkspaceFolder::findOverlaidProperty(
+    const Luau::ModuleName& moduleName, const Luau::Location& location) const
+{
+    auto overlay = moduleName == RuntimeOverlayPackage ? definitionsFileState.find(moduleName) : definitionsFileState.end();
+    auto original = overlay != definitionsFileState.end() ? findDeclaration(std::nullopt, "Content", /* isType: */ false) : std::nullopt;
+    if (!original)
+        return std::nullopt;
+
+    const auto& statements = overlay->second.sourceModule.root->body;
+    const Luau::AstTypeTable* content = nullptr;
+    for (auto stat : statements)
+        if (auto global = stat->as<Luau::AstStatDeclareGlobal>(); global && global->name == "Content")
+            content = getDeclaredTable(stat);
+    if (!content)
+        return std::nullopt;
+
+    auto found = [&](const Luau::AstTableProp* prop)
+    {
+        return prop ? std::make_optional(DeclaredProperty{original->packageName, prop}) : std::nullopt;
+    };
+
+    for (const auto& registry : content->props)
+    {
+        auto originalRegistry = findProperty(getDeclaredTable(original->stat), registry.name);
+        if (registry.location == location)
+            return found(originalRegistry);
+
+        // The overlay declares the type of each registry on its own, while the game's file has it in place
+        auto type = registry.type->as<Luau::AstTypeReference>();
+        for (auto stat : statements)
+        {
+            auto externType = stat->as<Luau::AstStatDeclareExternType>();
+            if (!type || !originalRegistry || !externType || externType->name != type->name || !externType->location.encloses(location))
+                continue;
+            for (const auto& member : externType->props)
+                if (member.location.encloses(location) || member.nameLocation.encloses(location))
+                    return found(findProperty(originalRegistry->type->as<Luau::AstTypeTable>(), member.name));
+        }
+    }
+    return std::nullopt;
+}
+
+std::optional<std::string> WorkspaceFolder::printOverlaidRegistry(const Luau::ModuleName& moduleName, const Luau::Location& location)
+{
+    auto registry = findOverlaidProperty(moduleName, location);
+    if (!registry || !registry->property->type->is<Luau::AstTypeTable>())
+        return std::nullopt;
+
+    const auto& document = definitionsFileState.at(registry->packageName).textDocument;
+    const Luau::Location declaration{registry->property->location.begin, registry->property->type->location.end};
+    auto result = document.getText(toLspLocation(document, declaration).range);
+    result.erase(std::remove(result.begin(), result.end(), '\r'), result.end());
+
+    // The first line starts at the name, so take its indentation off the others
+    const auto line = document.getLine(registry->property->location.begin.line);
+    const auto indent = "\n" + line.substr(0, line.find_first_not_of(" \t"));
+    for (size_t at = 0; (at = result.find(indent, at)) != std::string::npos; ++at)
+        result.replace(at, indent.size(), "\n");
+    return result;
+}
+
 std::vector<lsp::Location> WorkspaceFolder::findDeclaredLocations(const TextDocument& textDocument, const std::string& name, bool isType)
 {
     const auto environment = fileResolver.getEnvironmentForModule(fileResolver.getModuleName(textDocument.uri()));
@@ -101,7 +179,9 @@ std::vector<lsp::Location> WorkspaceFolder::resolveModuleLocation(
 
         if (moduleName == RuntimeOverlayPackage)
         {
-            // The overlay only exists in memory, so go to the content definition it was generated from
+            // The overlay only exists in memory, so go to what it was generated from
+            if (auto original = findOverlaidProperty(moduleName, location))
+                return resolveModuleLocation(original->packageName, original->property->location, requestedFrom);
             for (auto stat : sourceModule.root->body)
                 if (auto declared = getDeclaredName(stat); declared && declared->isType && stat->location.encloses(location))
                     return brickadiaContent.gotoRuntimeOverlayType(*this, declared->name, requestedFrom);

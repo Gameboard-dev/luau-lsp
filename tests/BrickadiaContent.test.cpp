@@ -2414,6 +2414,54 @@ declare Content: {
     check("local x: Brick|Type? = nil", "Brickadia.d.luau", "declare extern type BrickType");
 }
 
+TEST_CASE("members_of_content_lead_to_the_declaration_of_the_game")
+{
+    BrickadiaContentFixture f("mymod", ".types", R"(
+declare extern type Object with end
+declare extern type Asset extends Object with
+    read name: string
+end
+declare extern type ScriptComponent extends Object with end
+declare extern type ComponentType extends Asset with end
+export type Notification<T> = { read Observe: (self: Notification<T>, handler: (event: T) -> ()) -> () }
+export type ChatCommandCalledEvent<T = { read [string]: any }> = { read args: T }
+declare extern type ChatCommandType extends Asset with
+    read Called: Notification<ChatCommandCalledEvent>
+end
+declare Content: {
+    read ChatCommand: {
+        --- Finds a chat command.
+        Get: (id: string) -> ChatCommandType?,
+        All: () -> {ChatCommandType},
+    },
+    read Component: { Get: (id: string) -> ComponentType?, All: () -> {ComponentType} },
+}
+)");
+    f.tempDir.write_child("mymod/bundle.json", R"({"modId":"mymod","dependencies":[]})");
+    f.openDoc("define/define.luau", R"(Content.ChatCommand.Define("mymod:brick", { fields = { { name = "size", type = "integer" } } }))");
+    f.workspace->refreshRuntimeContentOverlay();
+    const Uri uri = f.openDoc("server/main.luau", "local command = Content.ChatCommand.Get(\"mymod:brick\")");
+
+    auto check = [&](const lsp::Position& position, size_t line, const std::vector<std::string>& expected)
+    {
+        CAPTURE(position.character);
+        auto definition = f.workspace->gotoDefinition(lsp::DefinitionParams{lsp::TextDocumentIdentifier{uri}, position}, nullptr);
+        REQUIRE_EQ(definition.size(), 1);
+        CHECK_EQ(definition[0].uri.filename(), "Brickadia.d.luau");
+        CHECK_EQ(definition[0].range.start.line, line);
+
+        auto hover = f.workspace->hover(lsp::HoverParams{lsp::TextDocumentIdentifier{uri}, position}, nullptr);
+        REQUIRE(hover);
+        CAPTURE(hover->contents.value);
+        for (const auto& text : expected)
+            CHECK_NE(hover->contents.value.find(text), std::string::npos);
+    };
+
+    check({0, 26}, 13,
+        {"ChatCommand: {\n    --- Finds a chat command.\n    Get: (id: string) -> ChatCommandType?,\n    All: () -> {ChatCommandType},\n}"});
+    check({0, 37}, 15, {"ChatCommandRegistry.Get(id: \"mymod:brick\")", "Finds a chat command."});
+}
+
 TEST_CASE("names_inside_a_definitions_file_can_be_looked_up")
 {
     const std::string runtimeDefs = R"(

@@ -39,6 +39,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- Hover and go to definition now work on the members of `Content` in server scripts, such as `Content.ChatCommand` and `Content.ChatCommand.Get`
 - A line below a list in a comment is no longer shown as part of the last list item, unless it is indented further than the item
 - A `@param`, `@return`, `@error` or `@field` that continues on the next line no longer has the rest shown in the description. A blank line ends the tag
 - Go to definition now works for types, globals and members declared in a definitions file, such as `BrickType`. Names generated from a content definition, such as a chat command's arguments, go to that definition

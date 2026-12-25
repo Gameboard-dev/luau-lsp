@@ -931,8 +931,12 @@ std::optional<lsp::Hover> WorkspaceFolder::computeHover(const lsp::HoverParams& 
         auto index = node->as<Luau::AstExprIndexName>();
         typeString = showConstantFields(*type, typeString);
         if (index && documentationLocation)
+        {
             if (auto value = findConstantText(documentationLocation->moduleName, documentationLocation->location))
                 typeString = std::string(index->index.value) + ": " + typeString + " = " + *value;
+            else if (auto registry = printOverlaidRegistry(documentationLocation->moduleName, documentationLocation->location))
+                typeString = *registry;
+        }
         typeString = codeBlock("luau", typeString);
     }
 
