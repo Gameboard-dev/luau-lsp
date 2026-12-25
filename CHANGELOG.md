@@ -28,6 +28,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Hovering a type generated from a content definition, such as a chat command's, now says which definition it is for
 - Hovering a type declared by the game now shows the type it extends, and hovering a type alias shows the comment above the alias
 - Hovering a constant in a table, such as `Errors.NotFound`, now shows its value, and hovering the table shows the values of all its constants
+- Hovering a `const` variable now shows its value. A string that is built from other constants of the same file, such as `` `{DIGIT}+` ``, shows the finished text, also in tables
 - A field that is set to a variable, such as `{ NAME = NAME }`, now shows the comment above that variable in hover and autocomplete, unless the field has its own
 
 ### Changed

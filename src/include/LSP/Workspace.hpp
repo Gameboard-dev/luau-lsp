@@ -281,7 +281,8 @@ public:
     std::vector<Luau::ModuleName> modulesMissingTypes;
     /// Finds the module that a local variable is declared with, as in `local Module = require("./module")`
     std::optional<Luau::ModuleName> findRequiredModule(const Luau::ModuleName& moduleName, const Luau::Location& nameLocation);
-    /// The literal that a table field or local variable always holds, as it is written in the code
+    /// The value that a table field or local variable always holds: a literal as it is written in the code, or the text of a string that is
+    /// built from other constants of the same file
     std::optional<std::string> findConstantText(const Luau::ModuleName& moduleName, const Luau::Location& nameLocation);
     /// Adds the values of constants to the printed fields of a table, such as `NotFound: string = "Not found."`
     std::string showConstantFields(const Luau::TypeId type, const std::string& printedType);

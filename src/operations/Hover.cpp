@@ -420,7 +420,11 @@ std::string WorkspaceFolder::hoverValueInComment(
                 contents += " = " + *value;
         }
         else if (auto local = resolved.symbol.local)
+        {
             contents = (local->isConst ? "const " : "local ") + name + ": " + typeString;
+            if (auto value = local->isConst ? findConstantText(moduleName, local->location) : std::nullopt)
+                contents += " = " + *value;
+        }
         else
             contents = "type " + name + " = " + typeString;
     }
@@ -891,6 +895,9 @@ std::optional<lsp::Hover> WorkspaceFolder::computeHover(const lsp::HoverParams& 
         else
             builder += Luau::getIdentifier(node->asExpr()).value;
         builder += ": " + showConstantFields(*type, typeString);
+        if (local->isConst)
+            if (auto value = findConstantText(moduleName, local->location))
+                builder += " = " + *value;
         typeString = codeBlock("luau", builder);
     }
     else if (auto global = node->as<Luau::AstExprGlobal>())

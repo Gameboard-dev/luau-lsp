@@ -37,13 +37,13 @@ TEST_CASE_FIXTURE(Fixture, "hover_shows_const_for_a_const_local")
     params.position = lsp::Position{1, 14};
     auto result = workspace.hover(params, nullptr);
     REQUIRE(result);
-    CHECK_EQ(result->contents.value, codeBlock("luau", "const x: number"));
+    CHECK_EQ(result->contents.value, codeBlock("luau", "const x: number = 5"));
 
     // A use of the binding
     params.position = lsp::Position{2, 18};
     result = workspace.hover(params, nullptr);
     REQUIRE(result);
-    CHECK_EQ(result->contents.value, codeBlock("luau", "const x: number"));
+    CHECK_EQ(result->contents.value, codeBlock("luau", "const x: number = 5"));
 }
 
 TEST_CASE_FIXTURE(Fixture, "hover_shows_local_for_a_non_const_local")
@@ -2238,6 +2238,44 @@ TEST_CASE_FIXTURE(Fixture, "hovering_a_constant_in_a_table_shows_its_value")
     REQUIRE(result);
     CAPTURE(result->contents.value);
     CHECK_NE(result->contents.value.find("Blocked: string = \"Something is in the way.\""), std::string::npos);
+}
+
+TEST_CASE_FIXTURE(Fixture, "hovering_a_constant_variable_shows_its_value")
+{
+    const std::vector<std::pair<std::string, std::string>> constants{
+        {"\"%a\"", "string = \"%a\""},
+        {"true", "boolean = true"},
+        {"`{LETTER}{REPEAT}`", "string = \"%a+\""},
+        {"LETTER .. (\"=\" .. REPEAT)", "string = \"%a=+\""},
+        {"`\"{LETTER}'\\n`", "string = \"\\\"%a'\\n\""},
+        {"`{COUNTER}`", "string"},
+        {"LETTER:upper()", "string"},
+    };
+    for (size_t i = 0; i < constants.size(); ++i)
+    {
+        const auto& [value, expected] = constants[i];
+        CAPTURE(value);
+        const std::string declarations = "const LETTER = \"%a\"\nlocal REPEAT = \"+\"\nlocal COUNTER = \"a\"\nCOUNTER = \"b\"\n";
+        auto uri = newDocument(std::to_string(i) + ".luau", declarations + "const NAME = " + value + "\n-- See `NAME`\n");
+        for (auto position : {lsp::Position{4, 7}, lsp::Position{5, 9}})
+        {
+            auto result = workspace.hover(lsp::HoverParams{lsp::TextDocumentIdentifier{uri}, position}, nullptr);
+            REQUIRE(result);
+            CHECK_EQ(result->contents.value, codeBlock("luau", "const NAME: " + expected));
+        }
+    }
+}
+
+TEST_CASE_FIXTURE(Fixture, "hovering_constants_that_repeat_each_other_many_times_shows_no_value")
+{
+    std::string source = "const X0 = \"a\"\n";
+    for (int i = 1; i <= 40; ++i)
+        source += "const X" + std::to_string(i) + " = `{X" + std::to_string(i - 1) + "}{X" + std::to_string(i - 1) + "}`\n";
+    auto uri = newDocument("main.luau", source);
+
+    auto result = workspace.hover(lsp::HoverParams{lsp::TextDocumentIdentifier{uri}, lsp::Position{40, 7}}, nullptr);
+    REQUIRE(result);
+    CHECK_EQ(result->contents.value, codeBlock("luau", "const X40: string"));
 }
 
 TEST_CASE_FIXTURE(Fixture, "hovering_a_constant_in_a_comment_shows_its_value")

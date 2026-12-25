@@ -5,6 +5,7 @@
 #include <string_view>
 
 #include "Luau/Module.h"
+#include "Luau/StringUtils.h"
 #include "Luau/ToString.h"
 #include "Luau/TypePack.h"
 #include "LSP/DocumentationParser.hpp"
@@ -166,6 +167,67 @@ Luau::AstExpr* findConstantValue(Luau::AstStatBlock* root, const Luau::Location&
 {
     auto value = findDeclaredValue(root, nameLocation);
     return value && isLiteral(value) ? value : nullptr;
+}
+
+/// Works out a string that is built from literals and other constants of the same file, as in `{NAME}: `
+struct StringEvaluator
+{
+    Luau::AstStatBlock* root;
+    /// Keeps hovering quick when constants use each other many times
+    int remainingParts = 100;
+
+    std::optional<std::string> evaluate(Luau::AstExpr* expr)
+    {
+        if (--remainingParts < 0)
+            return std::nullopt;
+
+        if (auto string = expr->as<Luau::AstExprConstantString>())
+            return std::string(string->value.data, string->value.size);
+        if (auto group = expr->as<Luau::AstExprGroup>())
+            return evaluate(group->expr);
+        if (auto variable = expr->as<Luau::AstExprLocal>())
+        {
+            auto value = findDeclaredValue(root, variable->local->location);
+            return value ? evaluate(value) : std::nullopt;
+        }
+        if (auto binary = expr->as<Luau::AstExprBinary>(); binary && binary->op == Luau::AstExprBinary::Concat)
+        {
+            auto left = evaluate(binary->left);
+            auto right = left ? evaluate(binary->right) : std::nullopt;
+            return right ? std::make_optional(*left + *right) : std::nullopt;
+        }
+        if (auto interpolated = expr->as<Luau::AstExprInterpString>())
+        {
+            std::string result;
+            for (size_t i = 0; i < interpolated->strings.size; ++i)
+            {
+                result.append(interpolated->strings.data[i].data, interpolated->strings.data[i].size);
+                if (i >= interpolated->expressions.size)
+                    continue;
+                auto part = evaluate(interpolated->expressions.data[i]);
+                if (!part)
+                    return std::nullopt;
+                result += *part;
+            }
+            return result;
+        }
+        return std::nullopt;
+    }
+};
+
+/// Writes a string as a literal in double quotes
+static std::string quote(const std::string& text)
+{
+    std::string result = "\"";
+    for (char c : text)
+    {
+        // These only have to be escaped in other kinds of literals
+        if (c == '\'' || c == '`' || c == '{')
+            result += c;
+        else
+            result += Luau::escape({&c, 1});
+    }
+    return result + "\"";
 }
 
 Luau::AstLocal* findFieldVariable(Luau::AstStatBlock* root, const Luau::Location& nameLocation)
@@ -414,10 +476,13 @@ std::optional<Luau::ModuleName> WorkspaceFolder::findRequiredModule(const Luau::
 std::optional<std::string> WorkspaceFolder::findConstantText(const Luau::ModuleName& moduleName, const Luau::Location& nameLocation)
 {
     auto sourceModule = frontend.getSourceModule(moduleName);
-    auto value = sourceModule && sourceModule->root ? findConstantValue(sourceModule->root, nameLocation) : nullptr;
+    auto value = sourceModule && sourceModule->root ? findDeclaredValue(sourceModule->root, nameLocation) : nullptr;
     if (!value)
         return std::nullopt;
-    return getSourceText(moduleName, value->location);
+    if (isLiteral(value))
+        return getSourceText(moduleName, value->location);
+    auto string = StringEvaluator{sourceModule->root}.evaluate(value);
+    return string ? std::make_optional(quote(*string)) : std::nullopt;
 }
 
 std::string WorkspaceFolder::showConstantFields(const Luau::TypeId type, const std::string& printedType)
