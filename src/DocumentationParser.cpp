@@ -1,5 +1,6 @@
 #include "LSP/BoundedJson.hpp"
 #include "LSP/DocumentationParser.hpp"
+#include "LSP/FunctionDetails.hpp"
 #include "LSP/Workspace.hpp"
 #include "LSP/LuauDocumentation.hpp"
 #include "LSP/LuauExt.hpp"
@@ -825,7 +826,13 @@ std::vector<std::string> WorkspaceFolder::getComments(const Luau::ModuleName& mo
             return {};
     }
 
-    return readComments(moduleName, **textDocument, getCommentLocations(sourceModule, node), /* includeAllComments= */ false);
+    auto comments = readComments(moduleName, **textDocument, getCommentLocations(sourceModule, node), /* includeAllComments= */ false);
+    if (!comments.empty() || !sourceModule->root)
+        return comments;
+
+    // A field that only holds a variable is described by the comment above that variable
+    auto variable = findFieldVariable(sourceModule->root, node);
+    return variable ? getComments(moduleName, variable->location) : comments;
 }
 
 /// Whether a statement only requires modules, as in `local Module = require("./module")`

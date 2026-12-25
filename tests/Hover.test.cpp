@@ -2270,6 +2270,92 @@ TEST_CASE_FIXTURE(Fixture, "hovering_a_constant_in_a_comment_shows_its_value")
     CHECK_NE(result->contents.value.find("Errors.Blocked: string = \"Something is in the way.\""), std::string::npos);
 }
 
+TEST_CASE_FIXTURE(Fixture, "a_field_without_a_comment_shows_the_comment_of_its_variable")
+{
+    newDocument("metadata.luau", R"(
+        --- What players type.
+        const COMMAND_NAME = "brick"
+        --- The unique ID.
+        const COMMAND_ID = "mod:" .. COMMAND_NAME
+        --- Set after the table.
+        const VERSION = 1
+
+        const Metadata = {
+            COMMAND_NAME = COMMAND_NAME,
+            --- Has its own comment.
+            COMMAND_ID = COMMAND_ID,
+        }
+        Metadata.VERSION = VERSION
+        return Metadata
+    )");
+
+    std::string field;
+    std::string expected;
+    SUBCASE("in a table")
+    {
+        field = "COMMAND_NAME";
+        expected = "What players type.";
+    }
+    SUBCASE("with its own comment")
+    {
+        field = "COMMAND_ID";
+        expected = "Has its own comment.";
+    }
+    SUBCASE("assigned to a table")
+    {
+        field = "VERSION";
+        expected = "Set after the table.";
+    }
+
+    auto [source, marker] = sourceWithMarker("local Metadata = require(\"./metadata.luau\")\nprint(Metadata.|" + field + ")");
+    auto uri = newDocument("main.luau", source);
+
+    lsp::HoverParams params;
+    params.textDocument = lsp::TextDocumentIdentifier{uri};
+    params.position = marker;
+
+    auto result = workspace.hover(params, nullptr);
+    REQUIRE(result);
+    CAPTURE(result->contents.value);
+    CHECK_NE(result->contents.value.find(expected), std::string::npos);
+    CHECK_EQ(result->contents.value.find("The unique ID."), std::string::npos);
+}
+
+TEST_CASE_FIXTURE(Fixture, "a_field_set_to_a_parameter_or_loop_variable_does_not_show_the_comment_above_it")
+{
+    std::string code;
+    SUBCASE("parameter")
+    {
+        code = R"(
+            --- Not about the name.
+            local function create(name: string)
+                return { na|me = name }
+            end
+        )";
+    }
+    SUBCASE("loop variable")
+    {
+        code = R"(
+            --- Not about the name.
+            for _, name in { "a" } do
+                print({ na|me = name })
+            end
+        )";
+    }
+
+    auto [source, marker] = sourceWithMarker(code);
+    auto uri = newDocument("main.luau", source);
+
+    lsp::HoverParams params;
+    params.textDocument = lsp::TextDocumentIdentifier{uri};
+    params.position = marker;
+
+    auto result = workspace.hover(params, nullptr);
+    REQUIRE(result);
+    CAPTURE(result->contents.value);
+    CHECK_EQ(result->contents.value.find("Not about the name."), std::string::npos);
+}
+
 TEST_CASE_FIXTURE(Fixture, "hovering_a_field_that_changes_does_not_show_its_first_value")
 {
     auto [source, marker] = sourceWithMarker(R"(

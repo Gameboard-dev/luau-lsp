@@ -35,3 +35,6 @@ Luau::AstExpr* findDeclaredValue(Luau::AstStatBlock* root, const Luau::Location&
 /// Finds the literal that a table field or local variable is declared with, given the location of its name.
 /// Finds nothing if the module assigns another value to it, as it is then not a constant.
 Luau::AstExpr* findConstantValue(Luau::AstStatBlock* root, const Luau::Location& nameLocation);
+
+/// Finds the variable that a table field is set to, as in `{ Name = Name }`, given the location of the field's name.
+Luau::AstLocal* findFieldVariable(Luau::AstStatBlock* root, const Luau::Location& nameLocation);

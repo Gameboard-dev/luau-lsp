@@ -168,6 +168,14 @@ Luau::AstExpr* findConstantValue(Luau::AstStatBlock* root, const Luau::Location&
     return value && isLiteral(value) ? value : nullptr;
 }
 
+Luau::AstLocal* findFieldVariable(Luau::AstStatBlock* root, const Luau::Location& nameLocation)
+{
+    FindDeclaredValue declared{nameLocation};
+    root->visit(&declared);
+    auto variable = declared.value && !declared.local ? declared.value->as<Luau::AstExprLocal>() : nullptr;
+    return variable ? variable->local : nullptr;
+}
+
 /// Finds the errors of a function by following its calls to `error` and `assert`, also through the functions it calls
 struct RaisedErrorFinder
 {

@@ -110,6 +110,33 @@ TEST_CASE_FIXTURE(Fixture, "table_property_autocomplete_has_documentation")
     CHECK_EQ(item.documentation->value, "This is a property on the table!");
 }
 
+TEST_CASE_FIXTURE(Fixture, "table_property_autocomplete_has_documentation_of_its_variable")
+{
+    auto [source, marker] = sourceWithMarker(R"(
+        --- This is a variable!
+        local prop = true
+
+        local tbl = {
+            prop = prop,
+        }
+
+        local x = tbl.|
+    )");
+
+    auto uri = newDocument("foo.luau", source);
+
+    lsp::CompletionParams params;
+    params.textDocument = lsp::TextDocumentIdentifier{uri};
+    params.position = marker;
+
+    auto result = workspace.completion(params, nullptr);
+    auto item = requireItem(result, "prop");
+
+    REQUIRE(item.documentation);
+    trim(item.documentation->value);
+    CHECK_EQ(item.documentation->value, "This is a variable!");
+}
+
 TEST_CASE_FIXTURE(Fixture, "show_documentation_when_autocompleting_property_in_table")
 {
     auto [source, marker] = sourceWithMarker(R"(
