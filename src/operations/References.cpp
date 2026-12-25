@@ -570,6 +570,47 @@ static bool typeIsReturned(Luau::TypePackId returnType, Luau::TypeId ty)
     return false;
 }
 
+/// Finds the fields that a variable is stored in under its own name, as in `{ run = run }` or `Module.run = run`
+struct FindFieldsHoldingVariable : public Luau::AstVisitor
+{
+    const Luau::AstLocal* variable;
+    /// The tables with such a field
+    std::vector<Luau::AstExpr*> tables{};
+
+    explicit FindFieldsHoldingVariable(const Luau::AstLocal* variable)
+        : variable(variable)
+    {
+    }
+
+    bool isVariable(Luau::AstExpr* value) const
+    {
+        auto local = value->as<Luau::AstExprLocal>();
+        return local && local->local == variable;
+    }
+
+    bool visit(Luau::AstExprTable* table) override
+    {
+        for (const auto& item : table->items)
+        {
+            auto key = item.key ? item.key->as<Luau::AstExprConstantString>() : nullptr;
+            if (key && variable->name == key->value.data && isVariable(item.value))
+                tables.push_back(table);
+        }
+        return true;
+    }
+
+    bool visit(Luau::AstStatAssign* assignment) override
+    {
+        for (size_t i = 0; i < std::min(assignment->vars.size, assignment->values.size); ++i)
+        {
+            auto field = assignment->vars.data[i]->as<Luau::AstExprIndexName>();
+            if (field && field->index == variable->name && isVariable(assignment->values.data[i]))
+                tables.push_back(field->expr);
+        }
+        return true;
+    }
+};
+
 lsp::ReferenceResult WorkspaceFolder::references(const lsp::ReferenceParams& params, const LSPCancellationToken& cancellationToken)
 {
     if (findDefinitionsFile(params.textDocument.uri))
@@ -636,6 +677,29 @@ lsp::ReferenceResult WorkspaceFolder::references(const lsp::ReferenceParams& par
         {
             result.emplace_back(
                 lsp::Location{params.textDocument.uri, {textDocument->convertPosition(location.begin), textDocument->convertPosition(location.end)}});
+        }
+
+        // Other files use a variable of this module through the fields that hold it
+        if (symbol.local && symbol.local->functionDepth == 0 && symbol.local->loopDepth == 0)
+        {
+            FindFieldsHoldingVariable fields(symbol.local);
+            sourceModule->root->visit(&fields);
+
+            std::vector<Reference> fieldReferences;
+            for (auto table : fields.tables)
+            {
+                if (auto tableTy = module->astTypes.find(table))
+                {
+                    for (const auto& reference : findAllTableReferences(*tableTy, cancellationToken, symbol.local->name.value))
+                    {
+                        if (!contains(fieldReferences, reference))
+                            fieldReferences.push_back(reference);
+                    }
+                }
+            }
+
+            for (auto& location : processReferences(fileResolver, fieldReferences))
+                result.emplace_back(std::move(location));
         }
 
         return result;

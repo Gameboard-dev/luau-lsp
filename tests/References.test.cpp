@@ -495,6 +495,74 @@ TEST_CASE_FIXTURE(Fixture, "cross_module_find_references_of_a_returned_table")
     }
 }
 
+TEST_CASE_FIXTURE(Fixture, "cross_module_find_references_of_a_variable_includes_the_field_that_holds_it")
+{
+    std::string source;
+    std::vector<lsp::Range> expected;
+    SUBCASE("table")
+    {
+        source = "local function run() end\nreturn { run = run }";
+        expected = {{{0, 15}, {0, 18}}, {{1, 9}, {1, 12}}, {{1, 15}, {1, 18}}};
+    }
+    SUBCASE("frozen table")
+    {
+        source = "local function run() end\nreturn table.freeze({ run = run })";
+        expected = {{{0, 15}, {0, 18}}, {{1, 22}, {1, 25}}, {{1, 28}, {1, 31}}};
+    }
+    SUBCASE("assignment")
+    {
+        source = "local function run() end\nlocal Module = {}\nModule.run = run\nreturn Module";
+        expected = {{{0, 15}, {0, 18}}, {{2, 7}, {2, 10}}, {{2, 13}, {2, 16}}};
+    }
+
+    auto uri = newDocument("module.luau", source);
+    auto user = newDocument("user.luau", "local Module = require(\"module.luau\")\nlocal run = Module.run");
+
+    // Index reverse deps
+    workspace.frontend.parse(workspace.fileResolver.getModuleName(user));
+
+    lsp::ReferenceParams params;
+    params.textDocument = lsp::TextDocumentIdentifier{uri};
+    params.position = expected[0].start;
+
+    auto result = workspace.references(params, nullptr);
+    REQUIRE(result);
+    sortResults(result);
+
+    REQUIRE_EQ(4, result->size());
+    for (size_t i = 0; i < expected.size(); ++i)
+    {
+        CHECK_EQ(result->at(i).uri, uri);
+        CHECK_EQ(result->at(i).range, expected[i]);
+    }
+    CHECK_EQ(result->at(3).uri, user);
+    CHECK_EQ(result->at(3).range, lsp::Range{{1, 19}, {1, 22}});
+}
+
+TEST_CASE_FIXTURE(Fixture, "find_references_of_a_variable_ignores_fields_that_do_not_share_its_name_or_hold_an_argument")
+{
+    std::string source;
+    lsp::Position position;
+    SUBCASE("other name")
+    {
+        source = "local DEFAULT = 1\nlocal options = { size = DEFAULT }\nprint(options.size)";
+        position = {0, 7};
+    }
+    SUBCASE("argument")
+    {
+        source = "local function new(name: string)\n    return { name = name }\nend\nprint(new(\"\").name)";
+        position = {0, 20};
+    }
+
+    lsp::ReferenceParams params;
+    params.textDocument = lsp::TextDocumentIdentifier{newDocument("module.luau", source)};
+    params.position = position;
+
+    auto result = workspace.references(params, nullptr);
+    REQUIRE(result);
+    CHECK_EQ(2, result->size());
+}
+
 TEST_CASE_FIXTURE(Fixture, "cross_module_find_references_of_an_exported_table_type_property")
 {
     auto uri = newDocument("tbl.luau", R"(
