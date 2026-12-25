@@ -18,6 +18,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Paths of scripts that start with `./`, in backticks inside comments, such as `` `./define/define.luau` ``, now open the script with go to definition, and hovering one shows the comment at the top of the script. The path can start from the folder of the comment's file or from any folder above it, up to the one that is open in the editor. In VS Code, they have the color of links
 - VS Code: code blocks that start with ```` ```luau ```` in `--` and `---` comments now have syntax highlighting, as they already did in `--[[ ]]` comments
 - VS Code: code blocks that start with ```` ```json ```` in `--` and `---` comments now have syntax highlighting too
+- VS Code: code in backticks in comments, such as `` `value // 8` ``, now has the color of strings. Names that exist keep their own colors
 - VS Code: pressing Enter after a line of only brackets, such as `-- {`, now continues the comment in code blocks that name a language
 - Go to definition on a variable that holds a module, as in `local Module = require("./module")`, now opens the module's file
 - Hovering a variable that holds a module now shows the comment at the top of that module, if a blank line separates it from the code. It can be above or below the first `require` lines, and start with `--` or `---`

@@ -655,6 +655,9 @@
               }
             },
             {
+              "include": "#comment_code"
+            },
+            {
               "include": "#doc_comment_tags"
             }
           ]
@@ -665,6 +668,9 @@
           "end": "\\n",
           "patterns": [
             {
+              "include": "#comment_code"
+            },
+            {
               "include": "#doc_comment_tags"
             }
           ]
@@ -672,9 +678,19 @@
         {
           "name": "comment.line.double-dash.luau",
           "begin": "--",
-          "end": "\\n"
+          "end": "\\n",
+          "patterns": [
+            {
+              "include": "#comment_code"
+            }
+          ]
         }
       ]
+    },
+    "comment_code": {
+      "comment": "Code in backticks, which is closed by the same number of them. It can't contain the end of a block comment.",
+      "name": "string.other.code.luau",
+      "match": "(?<!`)(`+)(?!`)(?:(?!\\]=*\\]).)+?(?<!`)\\1(?!`)"
     },
     "doc_comment_tags": {
       "patterns": [

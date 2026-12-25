@@ -92,6 +92,7 @@
         "tokenTypes": {
           "meta.template.expression": "other",
           "comment.line.double-dash.code-block": "other",
+          "comment string.other.code": "comment",
           "meta.template.expression string": "string",
           "meta.template.expression comment": "comment"
         }
