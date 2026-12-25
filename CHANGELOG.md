@@ -31,13 +31,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Hovering a `const` variable now shows its value. A string that is built from other constants, such as `` `{DIGIT}+` ``, shows the finished text, also in tables
 - Hovering a field shows its value when that follows from a `require`, `table.freeze` or a function that only returns something, such as `Metadata.Commands.Brick.ID` in a table that is built with `newCommand("brick")`
 - A field that is set to a variable, such as `{ NAME = NAME }`, now shows the comment above that variable in hover and autocomplete, unless the field has its own
-- The types in the `shared/types.d.luau` of a mod are now global in every script of that mod, including those in `define/`, without `require`. The mod's folder has to be the one that is open in the editor. A type that uses something `define/` doesn't have, such as `Player`, is only missing there
+- The types in every `.d.luau` file in the `shared/` folder of a mod, such as `shared/types.d.luau` or `shared/types/brick.d.luau`, are now global in every script of that mod, including those in `define/`, without `require`. The mod's folder has to be the one that is open in the editor. A type that uses something `define/` doesn't have, such as `Player`, is only missing there
 
 ### Changed
 
 - VS Code: this fork now has its own name, publisher and ID (`gameboard-dev.brickadia-luau-fork`), and stays off while the official extension is on
 - Documentation now lists parameters as code, so that their types are colored, with descriptions as comments. When hovering a function, their names and types come from the function itself, so `@param` is only needed to describe one. In a comment, the name and description can be separated by a pipe: `@param name | description`
 - Find all references on a variable now also finds the uses of a field that holds it under the same name, such as `{ run = run }`, in every file
+- Find all references on a field of a table type in a definitions file now also finds its uses in scripts
 
 ### Fixed
 

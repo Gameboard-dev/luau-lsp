@@ -993,13 +993,31 @@ std::optional<std::filesystem::path> discoverTerrainDefinitionFile(const std::fi
     return std::nullopt;
 }
 
-static std::optional<std::filesystem::path> discoverModTypesFile(const std::filesystem::path& modDir)
+static void collectModTypesFiles(const std::filesystem::path& dir, std::vector<std::string>& result, int depth = 0)
 {
-    const std::filesystem::path sharedDir = modDir / "shared";
-    const std::filesystem::path candidate = sharedDir / "types.d.luau";
-    if (findLooseManifestPath(modDir) && isNonSymlinkDirectory(sharedDir) && isRegularNonSymlinkFile(candidate))
-        return candidate;
-    return std::nullopt;
+    constexpr int kMaxDepth = 8;
+    if (depth > kMaxDepth || !isNonSymlinkDirectory(dir))
+        return;
+
+    std::error_code ec;
+    for (std::filesystem::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec))
+    {
+        const auto& path = it->path();
+        if (endsWithCI(pathToUtf8(path.filename()), ".d.luau") && isRegularNonSymlinkFile(path))
+            result.push_back(pathToUtf8(path));
+        else
+            collectModTypesFiles(path, result, depth + 1);
+    }
+}
+
+/// Finds the files that declare the types of a mod, in a stable order
+static std::vector<std::string> discoverModTypesFiles(const std::filesystem::path& modDir)
+{
+    std::vector<std::string> result;
+    if (findLooseManifestPath(modDir))
+        collectModTypesFiles(modDir / "shared", result);
+    std::sort(result.begin(), result.end());
+    return result;
 }
 
 bool hasBrickadiaManifest(const std::filesystem::path& startDir)
@@ -1120,8 +1138,7 @@ BrickadiaResolvedTypes resolveWorkspaceTypeFiles(
     const std::filesystem::path rootDir = hasRootDir ? pathFromUtf8(rootUri.fsPath()) : std::filesystem::path{};
 
     if (hasRootDir)
-        if (auto discovered = discoverModTypesFile(rootDir))
-            result.modTypesFile = pathToUtf8(*discovered);
+        result.modTypesFiles = discoverModTypesFiles(rootDir);
 
     std::optional<std::filesystem::path> discoveredTerrain;
     bool isTerrainWorkspace = result.definitionFiles.count("@terrain") > 0;

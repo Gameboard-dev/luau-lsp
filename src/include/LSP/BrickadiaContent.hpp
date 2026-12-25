@@ -328,8 +328,8 @@ struct BrickadiaResolvedTypes
     std::unordered_map<std::string, std::string> definitionFiles;
     std::unordered_map<std::string, std::string> contentDefinitionFiles;
     std::unordered_map<std::string, std::string> terrainDefinitionFiles;
-    /// The `shared/types.d.luau` of the mod, whose types every script of the mod can use
-    std::optional<std::string> modTypesFile;
+    /// Every `.d.luau` file in the `shared` folder of the mod, whose types every script of the mod can use
+    std::vector<std::string> modTypesFiles;
     std::vector<std::string> documentationFiles;
 };
 

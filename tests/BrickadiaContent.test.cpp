@@ -2822,10 +2822,155 @@ export type ColorName = keyof<typeof(Colors)>
     {
         ClientTypesConfiguration config;
         const Uri rootUri = f.workspace->rootUri;
-        CHECK(resolveWorkspaceTypeFiles(rootUri, {}, {}, {}, {}, config).modTypesFile);
-        CHECK_FALSE(resolveWorkspaceTypeFiles(rootUri, {}, {}, {}, {}, config, /* workspaceTrusted= */ false).modTypesFile);
+        CHECK_EQ(resolveWorkspaceTypeFiles(rootUri, {}, {}, {}, {}, config).modTypesFiles.size(), 1);
+        CHECK(resolveWorkspaceTypeFiles(rootUri, {}, {}, {}, {}, config, /* workspaceTrusted= */ false).modTypesFiles.empty());
         std::filesystem::remove(std::filesystem::path(rootUri.fsPath()) / "bundle.json");
-        CHECK_FALSE(resolveWorkspaceTypeFiles(rootUri, {}, {}, {}, {}, config).modTypesFile);
+        CHECK(resolveWorkspaceTypeFiles(rootUri, {}, {}, {}, {}, config).modTypesFiles.empty());
+    }
+}
+
+TEST_CASE("types_of_a_mod_can_be_in_several_files")
+{
+    BrickadiaContentFixture f("mymod", ".types", "declare extern type Player with\n    read name: string\nend\n");
+    f.tempDir.write_child("mymod/bundle.json", R"({"modId":"mymod","dependencies":[]})");
+    auto write = [&](const std::string& name, const std::string& source)
+    {
+        return Uri::file(f.tempDir.write_child("mymod/shared/" + name, source));
+    };
+    // The files are read in this order, and end with and without a line break
+    const Uri brick = write("types/brick.d.luau", "--- A brick\nexport type Brick = {\n    --- Who placed it\n    placer: Placer,\n}\n\nreturn {}");
+    const Uri command = write("types/command.d.luau", "-- Commands\n\nexport type Handler = (caller: Player, brick: Brick) -> ()");
+    const Uri placer = write("types/nested/placer.d.luau", "--- A placer\nexport type Placer = { bricks: { Brick } }\n");
+    write("types/helper.luau", "export type NotGlobal = number\nreturn {}\n");
+
+    auto reload = [&]
+    {
+        const Uri rootUri = f.workspace->rootUri;
+        f.client->notificationQueue.clear();
+        f.workspace = std::make_unique<WorkspaceFolder>(f.client.get(), "$TEST_WORKSPACE", rootUri, std::nullopt);
+        f.workspace->fileResolver.defaultConfig.mode = Luau::Mode::Strict;
+        f.workspace->setupWithConfiguration(f.client->globalConfig);
+        f.workspace->isReady = true;
+    };
+
+    int documents = 0;
+    auto errors = [&](const std::string& directory, const std::string& source)
+    {
+        std::string result;
+        for (const auto& diagnostic : f.diagnostics(directory + "/script" + std::to_string(documents++) + ".luau", source))
+            if (diagnostic.severity == lsp::DiagnosticSeverity::Error)
+                result += diagnostic.message + "\n";
+        return result;
+    };
+
+    // The errors that were published for a file, as `line: message`
+    auto published = [&](const Uri& uri)
+    {
+        std::string result;
+        for (const auto& [method, params] : f.client->notificationQueue)
+            if (method == "textDocument/publishDiagnostics" && params && params->at("uri").get<Uri>() == uri)
+                for (const auto& diagnostic : params->at("diagnostics"))
+                    result += std::to_string(diagnostic["range"]["start"]["line"].get<int>()) + ": " + diagnostic["message"].get<std::string>() + "\n";
+        return result;
+    };
+
+    SUBCASE("which can use each other")
+    {
+        reload();
+        CHECK_EQ(f.workspace->resolvedModTypesFiles.size(), 3);
+        for (const auto& uri : {brick, command, placer})
+        {
+            CHECK_EQ(published(uri), "");
+            CHECK(f.workspace->isDefinitionFile(uri));
+            CHECK_FALSE(f.workspace->hasDefinitionFileChangedOnDisk(uri));
+        }
+        CHECK_EQ(errors("server", "local function f(brick: Brick): Placer return brick.placer end print(f)"), "");
+        CHECK_EQ(errors("define", "local function f(brick: Brick): Placer return brick.placer end print(f)"), "");
+        CHECK_NE(errors("server", "local function f(brick: Brick): number return brick.placer end print(f)"), "");
+        CHECK_NE(errors("server", "local x: NotGlobal = 1 print(x)").find("Unknown type 'NotGlobal'"), std::string::npos);
+    }
+
+    SUBCASE("where errors are shown in the right one")
+    {
+        write("types/command.d.luau", "-- Commands\n\nexport type Handler = Missing\nexport type Placer = number\n");
+        write("types/nested/placer.d.luau", "--- A placer\nexport type Placer = { bricks: { Brick } }\n");
+        reload();
+        CHECK_EQ(published(brick), "");
+        const auto inCommand = published(command);
+        CHECK_NE(inCommand.find("2: TypeError: Unknown type 'Missing'"), std::string::npos);
+        const auto inPlacer = published(placer);
+        CAPTURE(inPlacer);
+        CHECK_NE(inPlacer.find("1: "), std::string::npos);
+        CHECK_NE(inPlacer.find("previously defined at line 4 of shared/types/command.d.luau"), std::string::npos);
+        // The first one is kept
+        CHECK_EQ(errors("server", "local x: Placer = 1 print(x)"), "");
+    }
+
+    SUBCASE("where a syntax error only affects its own file")
+    {
+        write("types/command.d.luau", "export type Handler = {\n");
+        reload();
+        CHECK_NE(published(command).find("SyntaxError"), std::string::npos);
+        CHECK(f.workspace->hasDefinitionFileChangedOnDisk(command));
+        CHECK_EQ(errors("server", "local x: Brick? = nil print(x)"), "");
+        CHECK_NE(errors("server", "local x: Handler? = nil print(x)"), "");
+    }
+
+    SUBCASE("where names lead to the right one")
+    {
+        reload();
+        auto check = [&](const Uri& uri, const lsp::Position& position, const Uri& file, size_t line, const std::string& documentation)
+        {
+            CAPTURE(uri.toString());
+            auto definition = f.workspace->gotoDefinition(lsp::DefinitionParams{lsp::TextDocumentIdentifier{uri}, position}, nullptr);
+            REQUIRE_EQ(definition.size(), 1);
+            CHECK_EQ(definition[0].uri, file);
+            CHECK_EQ(definition[0].range.start.line, line);
+
+            lsp::HoverParams params;
+            params.textDocument = lsp::TextDocumentIdentifier{uri};
+            params.position = position;
+            auto hover = f.workspace->hover(params, nullptr);
+            REQUIRE(hover);
+            CHECK_NE(hover->contents.value.find(documentation), std::string::npos);
+        };
+        for (const std::string directory : {"server", "define"})
+        {
+            const Uri script = f.openDoc(directory + "/lookup.luau", "local function f(x: Placer, y: Brick) return y.placer end");
+            check(script, {0, 21}, placer, 1, "A placer");
+            check(script, {0, 32}, brick, 1, "A brick");
+            check(script, {0, 49}, brick, 3, "Who placed it");
+        }
+        // From one file to another
+        check(command, {2, 48}, brick, 1, "A brick");
+        check(placer, {1, 34}, brick, 1, "A brick");
+    }
+
+    SUBCASE("where references are found in all of them")
+    {
+        reload();
+        for (const std::string path : {"server/a.luau", "define/a.luau"})
+        {
+            const Uri uri = f.openDoc(path, "local function f(x: Brick) return x.placer end print(f)");
+            f.workspace->frontend.parse(f.workspace->fileResolver.getModuleName(uri));
+        }
+        auto find = [&](const lsp::Position& position)
+        {
+            lsp::ReferenceParams params;
+            params.textDocument = lsp::TextDocumentIdentifier{brick};
+            params.position = position;
+            params.context.includeDeclaration = true;
+            const auto references = f.workspace->references(params, nullptr);
+            REQUIRE(references);
+            std::vector<std::string> result;
+            for (const auto& location : *references)
+                result.push_back(location.uri.lexicallyRelative(f.workspace->rootUri) + ":" + std::to_string(location.range.start.line));
+            std::sort(result.begin(), result.end());
+            return Luau::join(result, " ");
+        };
+        CHECK_EQ(find({1, 13}), "define/a.luau:0 server/a.luau:0 shared/types/brick.d.luau:1 shared/types/command.d.luau:2 "
+                                    "shared/types/nested/placer.d.luau:1");
+        CHECK_EQ(find({3, 5}), "define/a.luau:0 server/a.luau:0 shared/types/brick.d.luau:3");
     }
 }
 

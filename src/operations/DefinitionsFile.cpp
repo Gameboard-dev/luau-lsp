@@ -193,6 +193,16 @@ std::vector<lsp::Location> WorkspaceFolder::resolveModuleLocation(
             return {};
         }
 
+        if (Luau::startsWith(moduleName, kModTypesPackagePrefix))
+        {
+            const auto& file = getModTypesFileAtLine(location.begin.line);
+            auto result = toLspLocation(document, location);
+            result.uri = file.uri;
+            result.range.start.line -= file.firstLine;
+            result.range.end.line -= file.firstLine;
+            return {result};
+        }
+
         // Only a file on disk can be opened
         if (document.uri().scheme != "file")
             return {};
@@ -352,22 +362,25 @@ static std::string shorten(const std::string& declaration)
 
 const WorkspaceFolder::DefinitionsFileState* WorkspaceFolder::findDefinitionsFile(const Uri& uri, std::string* packageName) const
 {
-    const DefinitionsFileState* result = nullptr;
+    const bool isModType = findModTypesFile(uri);
+    // The types of a mod are loaded in several environments, and only the runtime has all of them
+    const std::string modPackage = std::string(kModTypesPackagePrefix) + RuntimeEnvironment;
     for (const auto& [name, state] : definitionsFileState)
     {
-        if (state.textDocument.uri() != uri || !state.sourceModule.root)
-            continue;
-        // The types of a mod are loaded in several environments, and only the runtime has all of them
-        const bool isRuntime = !getDefinitionsEnvironment(name);
-        if (result && !isRuntime)
+        if ((isModType ? name != modPackage : state.textDocument.uri() != uri) || !state.sourceModule.root)
             continue;
         if (packageName)
             *packageName = name;
-        result = &state;
-        if (isRuntime)
-            break;
+        return &state;
     }
-    return result;
+    return nullptr;
+}
+
+lsp::Position WorkspaceFolder::toLoadedPosition(const Uri& uri, lsp::Position position) const
+{
+    if (auto file = findModTypesFile(uri))
+        position.line += file->firstLine;
+    return position;
 }
 
 static std::optional<DefinitionsName> findDefinitionsName(
@@ -394,7 +407,8 @@ std::optional<lsp::Hover> WorkspaceFolder::hoverDefinitionsFile(const lsp::Hover
     if (!file)
         return std::nullopt;
 
-    auto name = findDefinitionsName(file->sourceModule, file->textDocument, file->textDocument.convertPosition(params.position));
+    const auto position = file->textDocument.convertPosition(toLoadedPosition(params.textDocument.uri, params.position));
+    auto name = findDefinitionsName(file->sourceModule, file->textDocument, position);
     if (!name)
         return std::nullopt;
 
@@ -452,7 +466,8 @@ lsp::DefinitionResult WorkspaceFolder::gotoDefinitionInDefinitionsFile(const lsp
     if (!file)
         return {};
 
-    auto name = findDefinitionsName(file->sourceModule, file->textDocument, file->textDocument.convertPosition(params.position));
+    const auto position = file->textDocument.convertPosition(toLoadedPosition(params.textDocument.uri, params.position));
+    auto name = findDefinitionsName(file->sourceModule, file->textDocument, position);
     if (!name)
         return {};
     if (name->member)
@@ -520,17 +535,23 @@ lsp::ReferenceResult WorkspaceFolder::findReferencesOfDefinition(const lsp::Refe
     if (!file)
         return std::nullopt;
 
-    auto name = findDefinitionsName(file->sourceModule, file->textDocument, file->textDocument.convertPosition(params.position));
+    const auto position = file->textDocument.convertPosition(toLoadedPosition(params.textDocument.uri, params.position));
+    auto name = findDefinitionsName(file->sourceModule, file->textDocument, position);
     if (!name)
         return std::nullopt;
 
     const auto environment = getDefinitionsEnvironment(packageName);
     const auto declaration = name->isType ? findDeclaration(environment, name->name, /* isType= */ true) : std::nullopt;
     // The types of a mod are the same in every environment
-    const bool isModType = declaration && Luau::startsWith(declaration->packageName, kModTypesPackagePrefix);
+    const bool isModType = Luau::startsWith(declaration ? declaration->packageName : packageName, kModTypesPackagePrefix) &&
+                           (declaration || name->member);
     auto isSearched = [&](const std::optional<std::string>& other)
     {
         return isModType ? other != "LSPPlugin" : isSameEnvironment(environment, other);
+    };
+    auto isSamePackage = [&](const std::optional<Luau::ModuleName>& other)
+    {
+        return other && (isModType ? Luau::startsWith(*other, kModTypesPackagePrefix) : *other == packageName);
     };
     std::vector<lsp::Location> result;
     auto add = [&](const Luau::ModuleName& moduleName, const Luau::Location& location)
@@ -553,7 +574,7 @@ lsp::ReferenceResult WorkspaceFolder::findReferencesOfDefinition(const lsp::Refe
         for (const auto& [otherName, state] : definitionsFileState)
         {
             if (!state.sourceModule.root || !isSearched(getDefinitionsEnvironment(otherName)) ||
-                state.textDocument.uri().scheme != "file")
+                (state.textDocument.uri().scheme != "file" && !Luau::startsWith(otherName, kModTypesPackagePrefix)))
                 continue;
             FindTypeUses finder{name->name, &state.textDocument};
             state.sourceModule.root->visit(&finder);
@@ -601,9 +622,13 @@ lsp::ReferenceResult WorkspaceFolder::findReferencesOfDefinition(const lsp::Refe
             if (!parent)
                 continue;
             for (const auto& lookup : lookupProp(Luau::follow(*parent), name->name))
-                if (lookup.property.location && Luau::getDefinitionModuleName(lookup.baseTableTy) == packageName &&
-                    (name->member->contains(lookup.property.location->begin) || lookup.property.location->contains(name->memberName.begin)))
+            {
+                // The field of a table type only has the second one
+                const auto& location = lookup.property.location ? lookup.property.location : lookup.property.typeLocation;
+                if (location && isSamePackage(Luau::getDefinitionModuleName(lookup.baseTableTy)) &&
+                    (name->member->contains(location->begin) || location->contains(name->memberName.begin)))
                     add(moduleName, index->indexLocation);
+            }
         }
     }
     return result;

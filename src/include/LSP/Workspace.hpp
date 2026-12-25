@@ -67,7 +67,7 @@ public:
     std::unordered_map<std::string, std::string> resolvedDefinitionsFiles{};
     std::unordered_map<std::string, std::string> resolvedContentDefinitionsFiles{};
     std::unordered_map<std::string, std::string> resolvedTerrainDefinitionsFiles{};
-    std::optional<std::string> resolvedModTypesFile{};
+    std::vector<std::string> resolvedModTypesFiles{};
     std::vector<std::string> resolvedDocumentationFiles{};
 
     /// Whether this workspace folder has received configuration data.
@@ -97,6 +97,20 @@ private:
     /// Used for documentation comment lookup within definition files and
     /// to keep checked modules alive for type function lifetime.
     std::unordered_map<std::string, DefinitionsFileState> definitionsFileState{};
+
+    /// A file that declares types of the mod
+    struct ModTypesFile
+    {
+        Uri uri;
+        std::string contents;
+        /// Where the file starts in `modTypesSource`
+        unsigned int firstLine;
+    };
+
+    /// The files of the mod are loaded as if they were one, so that their types can use each other in any order.
+    /// Those with a syntax error are left out.
+    std::vector<ModTypesFile> modTypesFiles{};
+    std::string modTypesSource;
 
 public:
     WorkspaceFolder(Client* client, std::string name, const lsp::DocumentUri& uri, std::optional<Luau::Config> defaultConfig)
@@ -176,10 +190,14 @@ private:
     void loadDocumentation();
     /// Loads definition files into their own environment; hiddenGlobals are builtins the environment does not have.
     void registerEnvironment(const char* name, const std::unordered_map<std::string, std::string>& files, const std::vector<std::string>& hiddenGlobals);
-    /// Makes the types of the mod's own definitions file global in an environment, next to those of the game.
+    /// Reads the files that declare the types of the mod
+    void readModTypes();
+    /// Makes the types of the mod global in an environment, next to those of the game.
     /// Types that the environment can't have, such as one that uses `Player` in define scripts, are left out.
     void loadModTypes(const std::string& environment, const Luau::ScopePtr& scope);
-    void publishDefinitionsDiagnostics(const Uri& uri, const Luau::LoadDefinitionFileResult& result);
+    void publishModTypesDiagnostics(const std::vector<Luau::TypeError>& errors);
+    const ModTypesFile* findModTypesFile(const Uri& uri) const;
+    const ModTypesFile& getModTypesFileAtLine(unsigned int line) const;
     void reportDefinitionsFile(const Uri& uri, const std::string& resolvedFilePath, const Luau::LoadDefinitionFileResult& result);
 
     bool hasBrickadiaRuntimeDefs = false;
@@ -307,6 +325,8 @@ public:
         Luau::AstStat* stat;
         Luau::Location nameLocation;
     };
+    /// Converts a position in a definitions file to one in the document that it was loaded as
+    lsp::Position toLoadedPosition(const Uri& uri, lsp::Position position) const;
     const DefinitionsFileState* findDefinitionsFile(const Uri& uri, std::string* packageName = nullptr) const;
     /// The environment of the scripts that a definitions file is for
     std::optional<std::string> getDefinitionsEnvironment(const std::string& packageName) const;

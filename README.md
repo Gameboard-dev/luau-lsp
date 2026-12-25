@@ -26,7 +26,7 @@ To go back to the official version, uninstall this one and install **Brickadia L
 Launch Brickadia once so it writes `Brickadia.d.luau`, `BrickadiaContent.d.luau`, and `BrickadiaDocs.json` into `Saved/Mods/.types/`. Open your mod folder (or `Saved/Mods`) in VS Code (or point any LSP client / `brickadia-luau-lsp analyze` at it) and the language server picks them up automatically.
 
 - Scripts under `define/` check against `BrickadiaContent.d.luau`.
-- Types exported by a mod's `shared/types.d.luau` are global in all of its scripts, without `require`. Open the mod's own folder, the one with `bundle.json`, for this to work. The file should only contain `export type` declarations.
+- Types exported by any `.d.luau` file in a mod's `shared/` folder are global in all of its scripts, without `require`. A small mod can have a single `shared/types.d.luau`, and a larger one can split it into files such as `shared/types/brick.d.luau`, whose types can use each other. Open the mod's own folder, the one with `bundle.json`, for this to work. These files should only contain `export type` declarations.
 - All other scripts check against `Brickadia.d.luau` plus registered content from the workspace, `.brz` dependencies, and `DefaultAssetRedirects.ini`.
 - `AssetId` strings have autocomplete, hover docs, go-to-definition, and validation.
 - Names of types, variables and functions in backticks inside comments, such as `` `MyType` ``, `` `Module.member` `` or `` `Enum.BrickMaterial.Plastic` ``, have hover docs, go-to-definition, and highlighting. In hovers, they have the colors of your theme. Paths of scripts that start with `./`, such as `` `./define/define.luau` ``, also have hover docs and go-to-definition.

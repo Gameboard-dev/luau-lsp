@@ -981,7 +981,7 @@ static bool isAutoDiscoveredDefinitionFilename(std::string_view filename)
 {
     return equalsIgnoreCaseAscii(filename, "Brickadia.d.luau") || equalsIgnoreCaseAscii(filename, "BrickadiaContent.d.luau") ||
            equalsIgnoreCaseAscii(filename, "BrickadiaTerrain.d.luau") || equalsIgnoreCaseAscii(filename, "Terrain.d.luau") ||
-           equalsIgnoreCaseAscii(filename, "types.d.luau");
+           endsWith(filename, ".d.luau"); // The types of a mod
 }
 
 void LanguageServer::reloadWorkspace(const WorkspaceFolderPtr& workspace)
@@ -1108,6 +1108,8 @@ void LanguageServer::onDidChangeWatchedFiles(const lsp::DidChangeWatchedFilesPar
             {
                 if (change.type != lsp::FileChangeType::Changed || ws->hasDefinitionFileChangedOnDisk(change.uri))
                     addUnique(workspacesToReload, ws);
+                if (change.type == lsp::FileChangeType::Deleted)
+                    client->publishDiagnostics({change.uri, std::nullopt, {}});
                 continue;
             }
 
@@ -1119,7 +1121,7 @@ void LanguageServer::onDidChangeWatchedFiles(const lsp::DidChangeWatchedFilesPar
                 if (nextTypes.definitionFiles != ws->resolvedDefinitionsFiles ||
                     nextTypes.contentDefinitionFiles != ws->resolvedContentDefinitionsFiles ||
                     nextTypes.terrainDefinitionFiles != ws->resolvedTerrainDefinitionsFiles ||
-                    nextTypes.modTypesFile != ws->resolvedModTypesFile)
+                    nextTypes.modTypesFiles != ws->resolvedModTypesFiles)
                 {
                     addUnique(workspacesToReload, ws);
                     continue;
