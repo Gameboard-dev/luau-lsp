@@ -2877,7 +2877,8 @@ TEST_CASE("types_of_a_mod_can_be_in_several_files")
     SUBCASE("which can use each other")
     {
         reload();
-        CHECK_EQ(f.workspace->resolvedModTypesFiles.size(), 3);
+        REQUIRE_EQ(f.workspace->resolvedModTypesFiles.size(), 1);
+        CHECK_EQ(f.workspace->resolvedModTypesFiles[0].second.size(), 3);
         for (const auto& uri : {brick, command, placer})
         {
             CHECK_EQ(published(uri), "");
@@ -2971,6 +2972,144 @@ TEST_CASE("types_of_a_mod_can_be_in_several_files")
         CHECK_EQ(find({1, 13}), "define/a.luau:0 server/a.luau:0 shared/types/brick.d.luau:1 shared/types/command.d.luau:2 "
                                     "shared/types/nested/placer.d.luau:1");
         CHECK_EQ(find({3, 5}), "define/a.luau:0 server/a.luau:0 shared/types/brick.d.luau:3");
+    }
+}
+
+TEST_CASE("types_of_a_mod_are_scoped_to_its_folder")
+{
+    BrickadiaContentFixture f("", ".types", R"(
+declare extern type Object with end
+declare extern type Asset extends Object with
+    read name: string
+end
+declare extern type ScriptComponent extends Object with end
+declare extern type ComponentType extends Asset with end
+export type Notification<T> = { read Observe: (self: Notification<T>, handler: (event: T) -> ()) -> () }
+export type InputPort<T> = {}
+export type OutputPort<T> = {}
+export type ChatCommandCalledEvent<T = { read [string]: any }> = { read args: T }
+export type Material = "game"
+declare extern type ChatCommandType extends Asset with
+    read Called: Notification<ChatCommandCalledEvent>
+end
+declare Content: {
+    read ChatCommand: { Get: (id: string) -> ChatCommandType?, All: () -> {ChatCommandType} },
+    read Component: { Get: (id: string) -> ComponentType?, All: () -> {ComponentType} },
+}
+)");
+    // All of the mods are open, of which the last has no types
+    for (const std::string mod : {"one", "two", "three"})
+        f.tempDir.write_child(mod + "/bundle.json", R"({"modId":")" + mod + R"(","dependencies":[]})");
+    const Uri one = Uri::file(f.tempDir.write_child("one/shared/types.d.luau", "export type Size = number\nexport type OnlyInOne = Size\nexport type Brick = \"mine\"\n"));
+    const Uri two = Uri::file(f.tempDir.write_child("two/shared/types.d.luau", "--- In two\nexport type Size = string\nexport type Material = \"mod\"\n"));
+
+    auto write = [&](const std::string& name, const std::string& source)
+    {
+        f.tempDir.write_child("two/shared/" + name, source);
+    };
+    auto reload = [&]
+    {
+        const Uri rootUri = f.workspace->rootUri;
+        f.client->notificationQueue.clear();
+        f.workspace = std::make_unique<WorkspaceFolder>(f.client.get(), "$TEST_WORKSPACE", rootUri, std::nullopt);
+        f.workspace->fileResolver.defaultConfig.mode = Luau::Mode::Strict;
+        f.workspace->setupWithConfiguration(f.client->globalConfig);
+        f.workspace->isReady = true;
+    };
+    reload();
+
+    int documents = 0;
+    auto errors = [&](const std::string& directory, const std::string& source)
+    {
+        std::string result;
+        for (const auto& diagnostic : f.diagnostics(directory + "/script" + std::to_string(documents++) + ".luau", source))
+            if (diagnostic.severity == lsp::DiagnosticSeverity::Error)
+                result += diagnostic.message + "\n";
+        return result;
+    };
+
+    auto checkTypes = [&]
+    {
+        for (const std::string directory : {"/server", "/define"})
+        {
+            CAPTURE(directory);
+            CHECK_EQ(errors("one" + directory, "local x: Size = 1 print(x)"), "");
+            CHECK_NE(errors("one" + directory, "local x: Size = 'a' print(x)"), "");
+            CHECK_EQ(errors("two" + directory, "local x: Size = 'a' print(x)"), "");
+            CHECK_NE(errors("two" + directory, "local x: Size = 1 print(x)"), "");
+            CHECK_NE(errors("two" + directory, "local x: OnlyInOne = 1 print(x)").find("Unknown type 'OnlyInOne'"), std::string::npos);
+            CHECK_NE(errors("three" + directory, "local x: Size = 1 print(x)").find("Unknown type 'Size'"), std::string::npos);
+        }
+        // A mod can't replace a type of the game
+        for (const std::string directory : {"one/server", "two/server", "three/server"})
+            CHECK_EQ(errors(directory, "local x: Material = 'game' print(x)"), "");
+        CHECK_EQ(errors("one/server", "local x: Brick = 'mine' print(x)"), "");
+    };
+
+    SUBCASE("the name of a type of the game is an error")
+    {
+        write("types.d.luau", "export type Size = string\n\nexport type Material = string\nexport type Prefab = string\nexport type number = string\n");
+        reload();
+        std::string messages;
+        for (const auto& [method, params] : f.client->notificationQueue)
+            if (method == "textDocument/publishDiagnostics" && params && params->at("uri").get<Uri>() == two)
+                for (const auto& diagnostic : params->at("diagnostics"))
+                    messages += std::to_string(diagnostic["range"]["start"]["line"].get<int>()) + ": " + diagnostic["message"].get<std::string>() + "\n";
+        CAPTURE(messages);
+        CHECK_NE(messages.find("2: TypeError: The game already has a type named 'Material'"), std::string::npos);
+        // Also if only define scripts have it
+        CHECK_NE(messages.find("3: TypeError: The game already has a type named 'Prefab'"), std::string::npos);
+        CHECK_NE(messages.find("4: TypeError: "), std::string::npos);
+        CHECK_EQ(messages.find("'Size'"), std::string::npos);
+        CHECK_EQ(errors("two/server", "local x: Size = 'a' local y: number = 1 print(x, y)"), "");
+    }
+
+    SUBCASE("without generated types")
+    {
+        checkTypes();
+    }
+
+    SUBCASE("next to generated types")
+    {
+        f.openDoc("one/define/define.luau", R"(
+            Content.ChatCommand.Define("one:brick", { fields = { { name = "size", type = "integer" } } })
+        )");
+        f.workspace->refreshRuntimeContentOverlay();
+        REQUIRE_FALSE(f.workspace->fileResolver.runtimeEnvironmentOverride.empty());
+        checkTypes();
+        // The mod already has a `Brick`
+        CHECK_EQ(errors("one/server", "local x: OneBrick? = nil print(x)"), "");
+    }
+
+    SUBCASE("names lead to the type of the same mod")
+    {
+        for (const auto& [mod, file, line] : {std::tuple{"one", one, 0}, std::tuple{"two", two, 1}})
+        {
+            CAPTURE(mod);
+            const Uri uri = f.openDoc(std::string(mod) + "/server/lookup.luau", "local x: Size? = nil");
+            f.workspace->frontend.parse(f.workspace->fileResolver.getModuleName(uri));
+            auto definition = f.workspace->gotoDefinition(lsp::DefinitionParams{lsp::TextDocumentIdentifier{uri}, {0, 10}}, nullptr);
+            REQUIRE_EQ(definition.size(), 1);
+            CHECK_EQ(definition[0].uri, file);
+            CHECK_EQ(definition[0].range.start.line, line);
+
+            lsp::HoverParams hoverParams;
+            hoverParams.textDocument = lsp::TextDocumentIdentifier{uri};
+            hoverParams.position = {0, 10};
+            auto hover = f.workspace->hover(hoverParams, nullptr);
+            REQUIRE(hover);
+            CHECK_EQ(hover->contents.value.find("In two") != std::string::npos, std::string(mod) == "two");
+        }
+
+        lsp::ReferenceParams params;
+        params.textDocument = lsp::TextDocumentIdentifier{two};
+        params.position = lsp::Position{1, 13};
+        params.context.includeDeclaration = true;
+        const auto references = f.workspace->references(params, nullptr);
+        REQUIRE(references);
+        CHECK_EQ(references->size(), 2);
+        for (const auto& location : *references)
+            CHECK_NE(location.uri.path.find("/two/"), std::string::npos);
     }
 }
 

@@ -83,6 +83,15 @@ inline constexpr const char* RuntimeEnvironment = "Runtime";
 inline constexpr const char* ContentEnvironment = "Content";
 inline constexpr const char* TerrainEnvironment = "Terrain";
 
+/// A mod that declares its own types has its own environments, so that they can't clash with those of other mods.
+/// They extend the ones above, and are called `<environment>@mod:<index of the mod>`.
+inline constexpr const char* kModEnvironmentSeparator = "@mod:";
+std::string getModEnvironment(const std::string& environment, size_t mod);
+/// Removes the mod from the name of an environment
+std::string withoutMod(const std::string& environment);
+/// The index of the mod that an environment, or a package of definitions, belongs to
+std::optional<size_t> getModOfEnvironment(const std::string& environment);
+
 struct WorkspaceFileResolver
     : Luau::FileResolver
     , Luau::ConfigResolver
@@ -114,6 +123,9 @@ public:
 
     // Whether this workspace has Brickadia terrain-generation definitions loaded.
     bool hasTerrainDefinitions = false;
+
+    // The folders of the mods that have their own environments.
+    std::vector<Uri> modRoots;
 
     WorkspaceFileResolver()
     {
@@ -150,6 +162,8 @@ public:
     std::string getHumanReadableModuleName(const Luau::ModuleName& name) const override;
     const Luau::Config& getConfig(const Luau::ModuleName& name, const Luau::TypeCheckLimits& limits) const override;
     std::optional<std::string> getEnvironmentForModule(const Luau::ModuleName& name) const override;
+    /// The environment of the game that a module belongs to, whichever mod it is in
+    std::optional<std::string> getGameEnvironmentForModule(const Luau::ModuleName& name) const;
     void clearConfigCache();
 
     static std::optional<std::string> parseConfig(const Uri& configPath, const std::string& contents, Luau::Config& result, bool compat = false);

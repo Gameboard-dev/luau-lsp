@@ -604,7 +604,42 @@ bool WorkspaceFileResolver::isPluginFile(const Luau::ModuleName& name) const
     return pluginManager->isPluginFile(uri);
 }
 
+std::string getModEnvironment(const std::string& environment, size_t mod)
+{
+    return environment + kModEnvironmentSeparator + std::to_string(mod);
+}
+
+std::string withoutMod(const std::string& environment)
+{
+    return environment.substr(0, environment.find(kModEnvironmentSeparator));
+}
+
+std::optional<size_t> getModOfEnvironment(const std::string& environment)
+{
+    const auto separator = environment.find(kModEnvironmentSeparator);
+    if (separator == std::string::npos)
+        return std::nullopt;
+    return std::stoul(environment.substr(separator + std::string_view(kModEnvironmentSeparator).size()));
+}
+
 std::optional<std::string> WorkspaceFileResolver::getEnvironmentForModule(const Luau::ModuleName& name) const
+{
+    const auto environment = getGameEnvironmentForModule(name);
+    if (modRoots.empty() || environment == "LSPPlugin")
+        return environment;
+
+    const auto uri = getUri(name);
+    for (size_t mod = 0; mod < modRoots.size(); ++mod)
+    {
+        if (!modRoots[mod].isAncestorOf(uri))
+            continue;
+        const bool isRuntime = environment != ContentEnvironment && environment != TerrainEnvironment;
+        return getModEnvironment(isRuntime ? RuntimeEnvironment : *environment, mod);
+    }
+    return environment;
+}
+
+std::optional<std::string> WorkspaceFileResolver::getGameEnvironmentForModule(const Luau::ModuleName& name) const
 {
     if (isPluginFile(name))
         return "LSPPlugin";

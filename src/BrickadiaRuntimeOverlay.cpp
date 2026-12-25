@@ -364,7 +364,8 @@ std::string BrickadiaContentIndex::mapSchemaFieldToLuauType(const std::string& t
     return "any";
 }
 
-std::string BrickadiaContentIndex::buildRuntimeOverlayDefinitions(const std::unordered_set<std::string>& reservedTypeNames)
+std::string BrickadiaContentIndex::buildRuntimeOverlayDefinitions(
+    const std::unordered_set<std::string>& reservedTypeNames, const std::unordered_set<std::string>& modTypeNames)
 {
     overlayTypeSources.clear();
 
@@ -837,6 +838,7 @@ std::string BrickadiaContentIndex::buildRuntimeOverlayDefinitions(const std::uno
     out += "-- Auto-generated runtime definitions for active script content with custom fields.\n\n";
 
     std::unordered_set<std::string> usedTypeNames = reservedTypeNames;
+    usedTypeNames.insert(modTypeNames.begin(), modTypeNames.end());
     std::unordered_map<std::string, int> nextSuffixByBase;
     for (const char* primitive : {"any", "unknown", "never", "nil", "boolean", "number", "integer", "string", "thread", "buffer", "userdata", "table", "function", "vector"})
         usedTypeNames.insert(primitive);

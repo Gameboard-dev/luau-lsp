@@ -31,7 +31,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Hovering a `const` variable now shows its value. A string that is built from other constants, such as `` `{DIGIT}+` ``, shows the finished text, also in tables
 - Hovering a field shows its value when that follows from a `require`, `table.freeze` or a function that only returns something, such as `Metadata.Commands.Brick.ID` in a table that is built with `newCommand("brick")`
 - A field that is set to a variable, such as `{ NAME = NAME }`, now shows the comment above that variable in hover and autocomplete, unless the field has its own
-- The types in every `.d.luau` file in the `shared/` folder of a mod, such as `shared/types.d.luau` or `shared/types/brick.d.luau`, are now global in every script of that mod, including those in `define/`, without `require`. The mod's folder has to be the one that is open in the editor. A type that uses something `define/` doesn't have, such as `Player`, is only missing there
+- The types in every `.d.luau` file in the `shared/` folder of a mod, such as `shared/types.d.luau` or `shared/types/brick.d.luau`, are now global in every script of that mod, including those in `define/`, without `require`. Each mod only has its own types, so those of different mods can't clash. Using the name of a type of the game is an error. A type that uses something `define/` doesn't have, such as `Player`, is only missing there
 
 ### Changed
 

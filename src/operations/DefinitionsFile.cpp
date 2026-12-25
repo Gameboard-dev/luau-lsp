@@ -42,11 +42,8 @@ std::optional<std::string> WorkspaceFolder::getDefinitionsEnvironment(const std:
 {
     if (packageName == "@LSPPlugin")
         return "LSPPlugin";
-    if (Luau::startsWith(packageName, kModTypesPackagePrefix))
-    {
-        auto environment = packageName.substr(std::string_view(kModTypesPackagePrefix).size());
-        return environment == RuntimeEnvironment ? std::nullopt : std::make_optional(environment);
-    }
+    if (getModOfEnvironment(packageName))
+        return packageName;
     if (resolvedContentDefinitionsFiles.count(packageName))
         return ContentEnvironment;
     if (resolvedTerrainDefinitionsFiles.count(packageName))
@@ -56,30 +53,40 @@ std::optional<std::string> WorkspaceFolder::getDefinitionsEnvironment(const std:
 
 bool isSameEnvironment(const std::optional<std::string>& a, const std::optional<std::string>& b)
 {
-    auto isSeparate = [](const std::optional<std::string>& environment)
+    auto getSeparate = [](const std::optional<std::string>& environment)
     {
-        return environment == ContentEnvironment || environment == TerrainEnvironment || environment == "LSPPlugin";
+        const auto name = environment ? withoutMod(*environment) : "";
+        return name == ContentEnvironment || name == TerrainEnvironment || name == "LSPPlugin" ? name : "";
     };
-    return isSeparate(a) || isSeparate(b) ? a == b : true;
+    return getSeparate(a) == getSeparate(b);
 }
 
 std::optional<WorkspaceFolder::Declaration> WorkspaceFolder::findDeclaration(
     const std::optional<std::string>& environment, const std::string& name, bool isType) const
 {
-    for (const auto& [packageName, state] : definitionsFileState)
+    auto find = [&](const std::optional<size_t>& mod) -> std::optional<Declaration>
     {
-        if (packageName == RuntimeOverlayPackage || !state.sourceModule.root ||
-            !isSameEnvironment(environment, getDefinitionsEnvironment(packageName)))
-            continue;
-
-        for (auto stat : state.sourceModule.root->body)
+        for (const auto& [packageName, state] : definitionsFileState)
         {
-            auto declared = getDeclaredName(stat);
-            if (declared && declared->isType == isType && declared->name == name)
-                return Declaration{packageName, stat, declared->location};
+            if (packageName == RuntimeOverlayPackage || !state.sourceModule.root || getModOfEnvironment(packageName) != mod ||
+                !isSameEnvironment(environment, getDefinitionsEnvironment(packageName)))
+                continue;
+
+            for (auto stat : state.sourceModule.root->body)
+            {
+                auto declared = getDeclaredName(stat);
+                if (declared && declared->isType == isType && declared->name == name)
+                    return Declaration{packageName, stat, declared->location};
+            }
         }
-    }
-    return std::nullopt;
+        return std::nullopt;
+    };
+
+    // A type of a mod with the name of one of the game isn't used
+    if (auto declaration = find(std::nullopt))
+        return declaration;
+    auto mod = environment ? getModOfEnvironment(*environment) : std::nullopt;
+    return mod ? find(mod) : std::nullopt;
 }
 
 /// Reads the type of a global that is declared as a table, such as `Content`
@@ -164,13 +171,15 @@ std::vector<lsp::Location> WorkspaceFolder::findDeclaredLocations(const TextDocu
 {
     const auto environment = fileResolver.getEnvironmentForModule(fileResolver.getModuleName(textDocument.uri()));
 
-    if (isType && isSameEnvironment(environment, std::nullopt))
+    auto declared = findDeclaration(environment, name, isType);
+    const bool isModType = declared && getModOfEnvironment(declared->packageName);
+    if (isType && !isModType && isSameEnvironment(environment, std::nullopt))
     {
         if (auto locations = brickadiaContent.gotoRuntimeOverlayType(*this, name, textDocument.uri()); !locations.empty())
             return locations;
     }
 
-    if (auto declared = findDeclaration(environment, name, isType))
+    if (declared)
         return resolveModuleLocation(declared->packageName, declared->nameLocation, textDocument.uri());
     return isType ? gotoStandardLibrary(kBuiltinTypeSymbol + name) : std::vector<lsp::Location>{};
 }
@@ -193,9 +202,9 @@ std::vector<lsp::Location> WorkspaceFolder::resolveModuleLocation(
             return {};
         }
 
-        if (Luau::startsWith(moduleName, kModTypesPackagePrefix))
+        if (auto mod = getModOfEnvironment(moduleName))
         {
-            const auto& file = getModTypesFileAtLine(location.begin.line);
+            const auto& file = mods[*mod].getFileAtLine(location.begin.line);
             auto result = toLspLocation(document, location);
             result.uri = file.uri;
             result.range.start.line -= file.firstLine;
@@ -362,9 +371,10 @@ static std::string shorten(const std::string& declaration)
 
 const WorkspaceFolder::DefinitionsFileState* WorkspaceFolder::findDefinitionsFile(const Uri& uri, std::string* packageName) const
 {
-    const bool isModType = findModTypesFile(uri);
+    size_t mod = 0;
+    const bool isModType = findModTypesFile(uri, &mod);
     // The types of a mod are loaded in several environments, and only the runtime has all of them
-    const std::string modPackage = std::string(kModTypesPackagePrefix) + RuntimeEnvironment;
+    const auto modPackage = getModEnvironment(RuntimeEnvironment, mod);
     for (const auto& [name, state] : definitionsFileState)
     {
         if ((isModType ? name != modPackage : state.textDocument.uri() != uri) || !state.sourceModule.root)
@@ -542,16 +552,15 @@ lsp::ReferenceResult WorkspaceFolder::findReferencesOfDefinition(const lsp::Refe
 
     const auto environment = getDefinitionsEnvironment(packageName);
     const auto declaration = name->isType ? findDeclaration(environment, name->name, /* isType= */ true) : std::nullopt;
-    // The types of a mod are the same in every environment
-    const bool isModType = Luau::startsWith(declaration ? declaration->packageName : packageName, kModTypesPackagePrefix) &&
-                           (declaration || name->member);
+    // The types of a mod are the same in each of its environments
+    const auto mod = declaration || name->member ? getModOfEnvironment(declaration ? declaration->packageName : packageName) : std::nullopt;
     auto isSearched = [&](const std::optional<std::string>& other)
     {
-        return isModType ? other != "LSPPlugin" : isSameEnvironment(environment, other);
+        return mod ? other && getModOfEnvironment(*other) == mod : isSameEnvironment(environment, other);
     };
     auto isSamePackage = [&](const std::optional<Luau::ModuleName>& other)
     {
-        return other && (isModType ? Luau::startsWith(*other, kModTypesPackagePrefix) : *other == packageName);
+        return other && (mod ? getModOfEnvironment(*other) == mod : *other == packageName);
     };
     std::vector<lsp::Location> result;
     auto add = [&](const Luau::ModuleName& moduleName, const Luau::Location& location)
@@ -574,7 +583,7 @@ lsp::ReferenceResult WorkspaceFolder::findReferencesOfDefinition(const lsp::Refe
         for (const auto& [otherName, state] : definitionsFileState)
         {
             if (!state.sourceModule.root || !isSearched(getDefinitionsEnvironment(otherName)) ||
-                (state.textDocument.uri().scheme != "file" && !Luau::startsWith(otherName, kModTypesPackagePrefix)))
+                (state.textDocument.uri().scheme != "file" && !getModOfEnvironment(otherName)))
                 continue;
             FindTypeUses finder{name->name, &state.textDocument};
             state.sourceModule.root->visit(&finder);

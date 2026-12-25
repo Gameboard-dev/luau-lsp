@@ -1010,13 +1010,30 @@ static void collectModTypesFiles(const std::filesystem::path& dir, std::vector<s
     }
 }
 
-/// Finds the files that declare the types of a mod, in a stable order
-static std::vector<std::string> discoverModTypesFiles(const std::filesystem::path& modDir)
+/// Finds the files that declare the types of the mod in a folder, or of each mod if it is a folder of mods, in a stable order
+static std::vector<std::pair<std::string, std::vector<std::string>>> discoverModTypesFiles(const std::filesystem::path& rootDir)
 {
-    std::vector<std::string> result;
-    if (findLooseManifestPath(modDir))
-        collectModTypesFiles(modDir / "shared", result);
-    std::sort(result.begin(), result.end());
+    std::vector<std::filesystem::path> modDirs;
+    if (findLooseManifestPath(rootDir))
+        modDirs.push_back(rootDir);
+    else
+    {
+        std::error_code ec;
+        for (std::filesystem::directory_iterator it(rootDir, ec), end; !ec && it != end; it.increment(ec))
+            if (isNonSymlinkDirectory(it->path()) && findLooseManifestPath(it->path()))
+                modDirs.push_back(it->path());
+    }
+    std::sort(modDirs.begin(), modDirs.end());
+
+    std::vector<std::pair<std::string, std::vector<std::string>>> result;
+    for (const auto& modDir : modDirs)
+    {
+        std::vector<std::string> files;
+        collectModTypesFiles(modDir / "shared", files);
+        std::sort(files.begin(), files.end());
+        if (!files.empty())
+            result.emplace_back(pathToUtf8(modDir), std::move(files));
+    }
     return result;
 }
 

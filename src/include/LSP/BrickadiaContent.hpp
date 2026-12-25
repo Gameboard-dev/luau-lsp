@@ -59,7 +59,8 @@ public:
     bool hasDefinitions() const;
     static std::string normalizePathKey(const std::filesystem::path& path);
 
-    std::string buildRuntimeOverlayDefinitions(const std::unordered_set<std::string>& reservedTypeNames = {});
+    std::string buildRuntimeOverlayDefinitions(const std::unordered_set<std::string>& reservedTypeNames = {},
+        const std::unordered_set<std::string>& modTypeNames = {});
 
     /// Finds the content definitions that a type in the runtime overlay was generated from.
     std::vector<lsp::Location> gotoRuntimeOverlayType(const WorkspaceFolder& workspace, const std::string& typeName, const Uri& uri);
@@ -328,8 +329,8 @@ struct BrickadiaResolvedTypes
     std::unordered_map<std::string, std::string> definitionFiles;
     std::unordered_map<std::string, std::string> contentDefinitionFiles;
     std::unordered_map<std::string, std::string> terrainDefinitionFiles;
-    /// Every `.d.luau` file in the `shared` folder of the mod, whose types every script of the mod can use
-    std::vector<std::string> modTypesFiles;
+    /// The folder of each mod, and every `.d.luau` file in its `shared` folder. Every script of that mod can use their types.
+    std::vector<std::pair<std::string, std::vector<std::string>>> modTypesFiles;
     std::vector<std::string> documentationFiles;
 };
 

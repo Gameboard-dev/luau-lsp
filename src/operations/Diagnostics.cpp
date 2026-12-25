@@ -180,7 +180,7 @@ lsp::WorkspaceDiagnosticReport WorkspaceFolder::workspaceDiagnostics(const lsp::
             documentReport.version = document->version();
 
         // Compute new check result
-        const bool checkContentAssetIds = brickadiaContent.hasDefinitions() && fileResolver.getEnvironmentForModule(moduleName) == ContentEnvironment;
+        const bool checkContentAssetIds = brickadiaContent.hasDefinitions() && fileResolver.getGameEnvironmentForModule(moduleName) == ContentEnvironment;
         Luau::CheckResult cr = checkContentAssetIds ? checkStrict(moduleName, /* cancellationToken= */ nullptr, /* forAutocomplete= */ false)
                                                     : checkSimple(moduleName, /* cancellationToken= */ nullptr);
 

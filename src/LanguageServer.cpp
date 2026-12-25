@@ -981,7 +981,7 @@ static bool isAutoDiscoveredDefinitionFilename(std::string_view filename)
 {
     return equalsIgnoreCaseAscii(filename, "Brickadia.d.luau") || equalsIgnoreCaseAscii(filename, "BrickadiaContent.d.luau") ||
            equalsIgnoreCaseAscii(filename, "BrickadiaTerrain.d.luau") || equalsIgnoreCaseAscii(filename, "Terrain.d.luau") ||
-           endsWith(filename, ".d.luau"); // The types of a mod
+           endsWith(filename, ".d.luau") || equalsIgnoreCaseAscii(filename, "bundle.json"); // The types of a mod
 }
 
 void LanguageServer::reloadWorkspace(const WorkspaceFolderPtr& workspace)

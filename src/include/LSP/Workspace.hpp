@@ -41,9 +41,6 @@ std::string getWordAtPosition(const TextDocument& document, const Luau::Position
 /// Starts the symbols of types that are built into Luau, such as `string`, in that file
 const std::string kBuiltinTypeSymbol = "@luau/type/";
 
-/// The mod's own types are loaded once for each environment, as the package with this prefix and the name of the environment
-inline constexpr const char* kModTypesPackagePrefix = "@mod:";
-
 /// Whether scripts of one environment can use the definitions of the other. Each separate environment has its own definitions.
 bool isSameEnvironment(const std::optional<std::string>& a, const std::optional<std::string>& b);
 
@@ -67,7 +64,7 @@ public:
     std::unordered_map<std::string, std::string> resolvedDefinitionsFiles{};
     std::unordered_map<std::string, std::string> resolvedContentDefinitionsFiles{};
     std::unordered_map<std::string, std::string> resolvedTerrainDefinitionsFiles{};
-    std::vector<std::string> resolvedModTypesFiles{};
+    std::vector<std::pair<std::string, std::vector<std::string>>> resolvedModTypesFiles{};
     std::vector<std::string> resolvedDocumentationFiles{};
 
     /// Whether this workspace folder has received configuration data.
@@ -98,19 +95,30 @@ private:
     /// to keep checked modules alive for type function lifetime.
     std::unordered_map<std::string, DefinitionsFileState> definitionsFileState{};
 
-    /// A file that declares types of the mod
+    /// A file that declares types of a mod
     struct ModTypesFile
     {
         Uri uri;
         std::string contents;
-        /// Where the file starts in `modTypesSource`
+        /// Where the file starts in the `source` of the mod
         unsigned int firstLine;
     };
 
-    /// The files of the mod are loaded as if they were one, so that their types can use each other in any order.
-    /// Those with a syntax error are left out.
-    std::vector<ModTypesFile> modTypesFiles{};
-    std::string modTypesSource;
+    /// A mod that declares its own types.
+    /// Its files are loaded as if they were one, so that their types can use each other in any order. Those with a syntax error are left out.
+    /// They are loaded once for each environment, as the package with the name of that environment of the mod.
+    struct Mod
+    {
+        Uri root;
+        std::vector<ModTypesFile> files;
+        std::string source;
+        Luau::ScopePtr runtimeScope;
+
+        const ModTypesFile& getFileAtLine(unsigned int line) const;
+    };
+
+    /// In the same order as the `modRoots` of the file resolver
+    std::vector<Mod> mods{};
 
 public:
     WorkspaceFolder(Client* client, std::string name, const lsp::DocumentUri& uri, std::optional<Luau::Config> defaultConfig)
@@ -190,18 +198,20 @@ private:
     void loadDocumentation();
     /// Loads definition files into their own environment; hiddenGlobals are builtins the environment does not have.
     void registerEnvironment(const char* name, const std::unordered_map<std::string, std::string>& files, const std::vector<std::string>& hiddenGlobals);
-    /// Reads the files that declare the types of the mod
+    /// Reads the files that declare the types of each mod
     void readModTypes();
-    /// Makes the types of the mod global in an environment, next to those of the game.
-    /// Types that the environment can't have, such as one that uses `Player` in define scripts, are left out.
-    void loadModTypes(const std::string& environment, const Luau::ScopePtr& scope);
-    void publishModTypesDiagnostics(const std::vector<Luau::TypeError>& errors);
-    const ModTypesFile* findModTypesFile(const Uri& uri) const;
-    const ModTypesFile& getModTypesFileAtLine(unsigned int line) const;
+    /// Makes the types of a mod global in its own copy of each environment, next to those of the game.
+    /// Types that an environment can't have, such as one that uses `Player` in define scripts, are left out.
+    /// So are those with the name of a type of the game, which are reported as errors.
+    void registerModEnvironments(size_t index);
+    void publishModTypesDiagnostics(const Mod& mod, const std::vector<Luau::TypeError>& errors);
+    const ModTypesFile* findModTypesFile(const Uri& uri, size_t* mod = nullptr) const;
     void reportDefinitionsFile(const Uri& uri, const std::string& resolvedFilePath, const Luau::LoadDefinitionFileResult& result);
 
     bool hasBrickadiaRuntimeDefs = false;
     std::unordered_set<std::string> runtimeReservedTypeNames;
+    /// The names that types generated from content can't have either
+    std::unordered_set<std::string> modTypeNames;
     std::string lastRuntimeOverlaySource;
     Luau::ScopePtr runtimeOverlayScope;
     void endAutocompletion(const lsp::CompletionParams& params);

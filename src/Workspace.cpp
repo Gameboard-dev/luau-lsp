@@ -343,9 +343,10 @@ bool WorkspaceFolder::isDefinitionFile(const Uri& path, const std::optional<Clie
     if (path == getStandardLibraryUri())
         return true;
 
-    for (const auto& file : resolvedModTypesFiles)
-        if (Uri::file(file) == path)
-            return true;
+    for (const auto& [_, files] : resolvedModTypesFiles)
+        for (const auto& file : files)
+            if (Uri::file(file) == path)
+                return true;
 
     for (const auto* files : {&resolvedDefinitionsFiles, &resolvedContentDefinitionsFiles, &resolvedTerrainDefinitionsFiles})
     {
@@ -773,8 +774,6 @@ void WorkspaceFolder::registerTypes(const std::vector<std::string>& disabledGlob
         resolvedDefinitionsFiles.begin(), resolvedDefinitionsFiles.end()};
     std::sort(definitionsFilesToProcess.begin(), definitionsFilesToProcess.end());
 
-    readModTypes();
-
     // Split runtime, define-stage, and terrain globals into separate environments.
     const bool useSplitEnvironments = !resolvedContentDefinitionsFiles.empty() || !resolvedTerrainDefinitionsFiles.empty();
     if (useSplitEnvironments)
@@ -828,9 +827,6 @@ void WorkspaceFolder::registerTypes(const std::vector<std::string>& disabledGlob
         reportDefinitionsFile(uri, resolvedFilePath, result);
     }
 
-    if (!useSplitEnvironments)
-        loadModTypes(RuntimeEnvironment, frontend.globals.globalScope);
-
     if (!disabledGlobals.empty())
     {
         client->sendTrace("workspace initialization: removing disabled globals");
@@ -846,6 +842,11 @@ void WorkspaceFolder::registerTypes(const std::vector<std::string>& disabledGlob
 
     Luau::ScopePtr runtimeBaseScope =
         useSplitEnvironments ? frontend.getEnvironmentScope(RuntimeEnvironment) : frontend.globals.globalScope;
+
+    readModTypes();
+    for (size_t mod = 0; mod < mods.size(); ++mod)
+        registerModEnvironments(mod);
+
     const auto contentName = frontend.globals.globalNames.names->get("Content");
     hasBrickadiaRuntimeDefs =
         runtimeBaseScope && runtimeBaseScope->lookupType("ScriptComponent").has_value() && contentName.value && runtimeBaseScope->lookup(contentName).has_value();
@@ -895,7 +896,7 @@ void WorkspaceFolder::registerEnvironment(
     std::sort(sortedFiles.begin(), sortedFiles.end());
 
     frontend.registerBuiltinDefinition(name,
-        [this, environment = std::string(name), sortedFiles, hiddenGlobals](Luau::Frontend& frontend, Luau::GlobalTypes& globals, Luau::ScopePtr scope)
+        [this, sortedFiles, hiddenGlobals](Luau::Frontend& frontend, Luau::GlobalTypes& globals, Luau::ScopePtr scope)
         {
             for (const auto& [packageName, definitionsFile] : sortedFiles)
             {
@@ -925,7 +926,6 @@ void WorkspaceFolder::registerEnvironment(
 
                 reportDefinitionsFile(uri, resolvedFilePath, result);
             }
-            loadModTypes(environment, scope);
 
             // Shadow the builtin with nil so this environment rejects it.
             for (const auto& hidden : hiddenGlobals)
@@ -1052,55 +1052,66 @@ static std::string withoutReturn(const std::string& source, const Luau::AstStatB
 
 void WorkspaceFolder::readModTypes()
 {
-    unsigned int nextLine = 0;
-    for (const auto& path : resolvedModTypesFiles)
+    for (const auto& [root, files] : resolvedModTypesFiles)
     {
-        client->sendLogMessage(lsp::MessageType::Info, "Loading types of the mod: " + path);
-        auto contents = Luau::FileUtils::readFile(path);
-        if (!contents)
+        Mod mod{Uri::file(root)};
+        unsigned int nextLine = 0;
+        for (const auto& path : files)
         {
-            client->sendLogMessage(lsp::MessageType::Warning, "Failed to read " + path);
-            continue;
+            client->sendLogMessage(lsp::MessageType::Info, "Loading types of the mod: " + path);
+            auto contents = Luau::FileUtils::readFile(path);
+            if (!contents)
+            {
+                client->sendLogMessage(lsp::MessageType::Warning, "Failed to read " + path);
+                continue;
+            }
+
+            std::string source = *contents;
+            if (Luau::startsWith(source, "\xEF\xBB\xBF"))
+                source.erase(0, 3);
+
+            // A syntax error would also affect the files after it
+            Luau::Allocator allocator;
+            Luau::AstNameTable names{allocator};
+            Luau::ParseOptions options;
+            options.allowDeclarationSyntax = true;
+            auto parsed = Luau::Parser::parse(source.data(), source.size(), names, allocator, options);
+            const auto uri = Uri::file(path);
+            if (!parsed.errors.empty())
+            {
+                std::vector<lsp::Diagnostic> diagnostics;
+                for (const auto& error : parsed.errors)
+                    diagnostics.emplace_back(createParseErrorDiagnostic(error));
+                client->publishDiagnostics({uri, std::nullopt, diagnostics});
+                continue;
+            }
+
+            source = withoutReturn(source, *parsed.root) + "\n";
+            mod.files.push_back(ModTypesFile{uri, std::move(*contents), nextLine});
+            nextLine += static_cast<unsigned int>(std::count(source.begin(), source.end(), '\n'));
+            mod.source += source;
         }
-
-        std::string source = *contents;
-        if (Luau::startsWith(source, "\xEF\xBB\xBF"))
-            source.erase(0, 3);
-
-        // A syntax error would also affect the files after it
-        Luau::Allocator allocator;
-        Luau::AstNameTable names{allocator};
-        Luau::ParseOptions options;
-        options.allowDeclarationSyntax = true;
-        auto parsed = Luau::Parser::parse(source.data(), source.size(), names, allocator, options);
-        const auto uri = Uri::file(path);
-        if (!parsed.errors.empty())
-        {
-            std::vector<lsp::Diagnostic> diagnostics;
-            for (const auto& error : parsed.errors)
-                diagnostics.emplace_back(createParseErrorDiagnostic(error));
-            client->publishDiagnostics({uri, std::nullopt, diagnostics});
-            continue;
-        }
-
-        source = withoutReturn(source, *parsed.root) + "\n";
-        modTypesFiles.push_back(ModTypesFile{uri, std::move(*contents), nextLine});
-        nextLine += static_cast<unsigned int>(std::count(source.begin(), source.end(), '\n'));
-        modTypesSource += source;
+        fileResolver.modRoots.push_back(mod.root);
+        mods.push_back(std::move(mod));
     }
 }
 
-const WorkspaceFolder::ModTypesFile* WorkspaceFolder::findModTypesFile(const Uri& uri) const
+const WorkspaceFolder::ModTypesFile* WorkspaceFolder::findModTypesFile(const Uri& uri, size_t* mod) const
 {
-    for (const auto& file : modTypesFiles)
-        if (file.uri == uri)
-            return &file;
+    for (size_t i = 0; i < mods.size(); ++i)
+        for (const auto& file : mods[i].files)
+            if (file.uri == uri)
+            {
+                if (mod)
+                    *mod = i;
+                return &file;
+            }
     return nullptr;
 }
 
-const WorkspaceFolder::ModTypesFile& WorkspaceFolder::getModTypesFileAtLine(unsigned int line) const
+const WorkspaceFolder::ModTypesFile& WorkspaceFolder::Mod::getFileAtLine(unsigned int line) const
 {
-    auto next = std::upper_bound(modTypesFiles.begin(), modTypesFiles.end(), line,
+    auto next = std::upper_bound(files.begin(), files.end(), line,
         [](unsigned int line, const ModTypesFile& file)
         {
             return line < file.firstLine;
@@ -1108,12 +1119,12 @@ const WorkspaceFolder::ModTypesFile& WorkspaceFolder::getModTypesFileAtLine(unsi
     return *std::prev(next); // The first file starts at line 0
 }
 
-void WorkspaceFolder::publishModTypesDiagnostics(const std::vector<Luau::TypeError>& errors)
+void WorkspaceFolder::publishModTypesDiagnostics(const Mod& mod, const std::vector<Luau::TypeError>& errors)
 {
-    std::vector<std::vector<lsp::Diagnostic>> diagnostics(modTypesFiles.size());
+    std::vector<std::vector<lsp::Diagnostic>> diagnostics(mod.files.size());
     for (auto error : errors)
     {
-        const auto& file = getModTypesFileAtLine(error.location.begin.line);
+        const auto& file = mod.getFileAtLine(error.location.begin.line);
         error.location.begin.line -= file.firstLine;
         error.location.end.line -= file.firstLine;
 
@@ -1121,49 +1132,100 @@ void WorkspaceFolder::publishModTypesDiagnostics(const std::vector<Luau::TypeErr
         if (auto duplicate = Luau::get_if<Luau::DuplicateTypeDefinition>(&error.data); duplicate && duplicate->previousLocation)
         {
             auto previous = *duplicate;
-            const auto& previousFile = getModTypesFileAtLine(previous.previousLocation->begin.line);
+            const auto& previousFile = mod.getFileAtLine(previous.previousLocation->begin.line);
             previous.previousLocation->begin.line -= previousFile.firstLine;
             previous.previousLocation->end.line -= previousFile.firstLine;
             error.data = previous;
             if (&previousFile != &file)
-                otherFile = " of " + previousFile.uri.lexicallyRelative(rootUri);
+                otherFile = " of " + previousFile.uri.lexicallyRelative(mod.root);
         }
 
         auto diagnostic = createTypeErrorDiagnostic(error, &fileResolver);
         diagnostic.message += otherFile;
-        diagnostics[&file - modTypesFiles.data()].push_back(std::move(diagnostic));
+        diagnostics[&file - mod.files.data()].push_back(std::move(diagnostic));
     }
 
     // Also those without errors, to clear the ones from before
-    for (size_t i = 0; i < modTypesFiles.size(); ++i)
-        client->publishDiagnostics({modTypesFiles[i].uri, std::nullopt, diagnostics[i]});
+    for (size_t i = 0; i < mod.files.size(); ++i)
+        client->publishDiagnostics({mod.files[i].uri, std::nullopt, diagnostics[i]});
 }
 
-void WorkspaceFolder::loadModTypes(const std::string& environment, const Luau::ScopePtr& scope)
+/// Finds the types that have the name of a type of the game
+static std::vector<std::pair<std::string, Luau::Location>> findGameTypeClashes(
+    const Luau::SourceModule& sourceModule, const std::vector<Luau::ScopePtr>& gameScopes)
 {
-    if (modTypesFiles.empty())
-        return;
-
-    const std::string packageName = kModTypesPackagePrefix + environment;
-    auto arena = std::make_unique<Luau::TypeArena>();
-    auto stagedScope = std::make_shared<Luau::Scope>(scope);
-    auto result = loadOverlayDefinitionFile(frontend, scope, stagedScope, *arena, modTypesSource, packageName, /* skipInvalidTypes= */ true);
-    if (!result.success)
+    std::vector<std::pair<std::string, Luau::Location>> result;
+    for (auto stat : sourceModule.root->body)
     {
-        client->sendLogMessage(lsp::MessageType::Warning, "Failed to load the types of the mod for " + environment);
-        return;
+        auto alias = stat->as<Luau::AstStatTypeAlias>();
+        if (alias && std::any_of(gameScopes.begin(), gameScopes.end(),
+                         [&](const auto& scope)
+                         {
+                             return scope->lookupType(alias->name.value).has_value();
+                         }))
+            result.emplace_back(alias->name.value, alias->nameLocation);
+    }
+    return result;
+}
+
+void WorkspaceFolder::registerModEnvironments(size_t index)
+{
+    // In define scripts and terrain, the game has other types
+    const bool hasContent = !resolvedContentDefinitionsFiles.empty();
+    const bool hasTerrain = !resolvedTerrainDefinitionsFiles.empty();
+    std::vector<const char*> environments{RuntimeEnvironment};
+    std::vector<Luau::ScopePtr> gameScopes{
+        hasContent || hasTerrain ? frontend.getEnvironmentScope(RuntimeEnvironment) : frontend.globals.globalScope};
+    for (auto [isUsed, environment] : {std::pair{hasContent, ContentEnvironment}, std::pair{hasTerrain, TerrainEnvironment}})
+    {
+        if (!isUsed)
+            continue;
+        environments.push_back(environment);
+        gameScopes.push_back(frontend.getEnvironmentScope(environment));
     }
 
-    // The other environments don't have every type of the game, so an error there is not a mistake
-    if (environment == RuntimeEnvironment)
-        publishModTypesDiagnostics(result.module->errors);
+    auto& mod = mods[index];
+    for (size_t i = 0; i < environments.size(); ++i)
+    {
+        const auto name = getModEnvironment(environments[i], index);
+        auto scope = frontend.addEnvironment(name);
+        scope->parent = gameScopes[i];
+        const bool isRuntime = i == 0;
+        if (isRuntime)
+            mod.runtimeScope = scope;
+        if (mod.files.empty())
+            continue;
 
-    for (const auto& [name, type] : stagedScope->exportedTypeBindings)
-        scope->exportedTypeBindings[name] = type;
-    modTypes.push_back(std::move(arena));
-    definitionsFileState.insert_or_assign(packageName,
-        DefinitionsFileState{TextDocument(Uri::parse("internal://environments/ModTypes"), "luau", 0, modTypesSource), std::move(result.sourceModule),
-            std::move(result.module)});
+        auto arena = std::make_unique<Luau::TypeArena>();
+        auto stagedScope = std::make_shared<Luau::Scope>(gameScopes[i]);
+        auto result = loadOverlayDefinitionFile(frontend, gameScopes[i], stagedScope, *arena, mod.source, name, /* skipInvalidTypes= */ true);
+        if (!result.success)
+        {
+            client->sendLogMessage(lsp::MessageType::Warning, "Failed to load the types of " + mod.root.fsPath() + " for " + environments[i]);
+            continue;
+        }
+
+        const auto clashes = findGameTypeClashes(result.sourceModule, gameScopes);
+        for (const auto& [clash, _] : clashes)
+            stagedScope->exportedTypeBindings.erase(clash);
+
+        // The other environments don't have every type of the game, so an error there is not a mistake
+        if (isRuntime)
+        {
+            auto errors = result.module->errors;
+            for (const auto& [clash, location] : clashes)
+                errors.emplace_back(location, Luau::GenericError{"The game already has a type named '" + clash + "'"});
+            publishModTypesDiagnostics(mod, errors);
+        }
+
+        for (const auto& [typeName, _] : stagedScope->exportedTypeBindings)
+            modTypeNames.insert(typeName);
+        scope->exportedTypeBindings = std::move(stagedScope->exportedTypeBindings);
+        modTypes.push_back(std::move(arena));
+        definitionsFileState.insert_or_assign(name,
+            DefinitionsFileState{TextDocument(Uri::parse("internal://environments/ModTypes"), "luau", 0, mod.source), std::move(result.sourceModule),
+                std::move(result.module)});
+    }
 }
 
 void WorkspaceFolder::refreshRuntimeContentOverlay()
@@ -1176,7 +1238,7 @@ void WorkspaceFolder::refreshRuntimeContentOverlay()
             ? frontend.getEnvironmentScope(RuntimeEnvironment)
             : frontend.globals.globalScope;
 
-    std::string overlay = brickadiaContent.buildRuntimeOverlayDefinitions(runtimeReservedTypeNames);
+    std::string overlay = brickadiaContent.buildRuntimeOverlayDefinitions(runtimeReservedTypeNames, modTypeNames);
     if (overlay == lastRuntimeOverlaySource)
         return;
 
@@ -1186,7 +1248,7 @@ void WorkspaceFolder::refreshRuntimeContentOverlay()
     {
         for (const auto& [modName, sourceNode] : frontend.sourceNodes)
         {
-            const auto env = fileResolver.getEnvironmentForModule(modName);
+            const auto env = fileResolver.getGameEnvironmentForModule(modName);
             if (env != ContentEnvironment && env != TerrainEnvironment && env != "LSPPlugin")
             {
                 frontend.moduleResolver.eraseModule(modName);
@@ -1224,6 +1286,8 @@ void WorkspaceFolder::refreshRuntimeContentOverlay()
         {
             runtimeOverlayScope = frontend.addEnvironment(kOverlayEnvName);
             runtimeOverlayScope->parent = baseScope;
+            for (auto& mod : mods)
+                mod.runtimeScope->parent = runtimeOverlayScope;
         }
 
         auto nextArena = std::make_unique<Luau::TypeArena>();
