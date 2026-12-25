@@ -343,6 +343,9 @@ bool WorkspaceFolder::isDefinitionFile(const Uri& path, const std::optional<Clie
     if (path == getStandardLibraryUri())
         return true;
 
+    if (resolvedModTypesFile && resolveFileUri(rootUri, *resolvedModTypesFile) == path)
+        return true;
+
     for (const auto* files : {&resolvedDefinitionsFiles, &resolvedContentDefinitionsFiles, &resolvedTerrainDefinitionsFiles})
     {
         for (const auto& [_, file] : *files)
@@ -819,6 +822,9 @@ void WorkspaceFolder::registerTypes(const std::vector<std::string>& disabledGlob
         reportDefinitionsFile(uri, resolvedFilePath, result);
     }
 
+    if (!useSplitEnvironments)
+        loadModTypes(RuntimeEnvironment, frontend.globals.globalScope);
+
     if (!disabledGlobals.empty())
     {
         client->sendTrace("workspace initialization: removing disabled globals");
@@ -861,8 +867,11 @@ void WorkspaceFolder::reportDefinitionsFile(const Uri& uri, const std::string& r
     }
 
     client->sendWindowMessage(lsp::MessageType::Error, "Failed to read definitions file " + resolvedFilePath + ". Extended types will not be provided");
+    publishDefinitionsDiagnostics(uri, result);
+}
 
-    // Display relevant diagnostics
+void WorkspaceFolder::publishDefinitionsDiagnostics(const Uri& uri, const Luau::LoadDefinitionFileResult& result)
+{
     std::vector<lsp::Diagnostic> diagnostics;
     for (auto& error : result.parseResult.errors)
         diagnostics.emplace_back(createParseErrorDiagnostic(error));
@@ -883,7 +892,7 @@ void WorkspaceFolder::registerEnvironment(
     std::sort(sortedFiles.begin(), sortedFiles.end());
 
     frontend.registerBuiltinDefinition(name,
-        [this, sortedFiles, hiddenGlobals](Luau::Frontend& frontend, Luau::GlobalTypes& globals, Luau::ScopePtr scope)
+        [this, environment = std::string(name), sortedFiles, hiddenGlobals](Luau::Frontend& frontend, Luau::GlobalTypes& globals, Luau::ScopePtr scope)
         {
             for (const auto& [packageName, definitionsFile] : sortedFiles)
             {
@@ -913,6 +922,7 @@ void WorkspaceFolder::registerEnvironment(
 
                 reportDefinitionsFile(uri, resolvedFilePath, result);
             }
+            loadModTypes(environment, scope);
 
             // Shadow the builtin with nil so this environment rejects it.
             for (const auto& hidden : hiddenGlobals)
@@ -923,8 +933,21 @@ void WorkspaceFolder::registerEnvironment(
     frontend.applyBuiltinDefinitionToEnvironment(name, name);
 }
 
+/// Whether an error is inside of the declaration of a type
+static bool isInvalidType(const Luau::SourceModule& sourceModule, const Luau::Module& module, const std::string& name)
+{
+    for (auto stat : sourceModule.root->body)
+        if (auto alias = stat->as<Luau::AstStatTypeAlias>(); alias && alias->name == name.c_str())
+            for (const auto& error : module.errors)
+                if (alias->location.encloses(error.location))
+                    return true;
+    return false;
+}
+
+/// @param skipInvalidTypes Whether to leave out the types that have an error, instead of failing
 static Luau::LoadDefinitionFileResult loadOverlayDefinitionFile(Luau::Frontend& frontend, const Luau::ScopePtr& baseScope,
-    const Luau::ScopePtr& targetScope, Luau::TypeArena& targetArena, std::string_view source, const std::string& packageName)
+    const Luau::ScopePtr& targetScope, Luau::TypeArena& targetArena, std::string_view source, const std::string& packageName,
+    bool skipInvalidTypes = false)
 {
     Luau::SourceModule sourceModule;
     sourceModule.name = packageName;
@@ -973,7 +996,7 @@ static Luau::LoadDefinitionFileResult loadOverlayDefinitionFile(Luau::Frontend& 
             checkedModule = typeChecker.check(sourceModule, Luau::Mode::Definition, baseScope);
         }
 
-        if (!checkedModule || !checkedModule->errors.empty())
+        if (!checkedModule || (!skipInvalidTypes && !checkedModule->errors.empty()))
             return Luau::LoadDefinitionFileResult{false, std::move(parseResult), std::move(sourceModule), std::move(checkedModule)};
 
         targetScope->bindings.clear();
@@ -992,6 +1015,8 @@ static Luau::LoadDefinitionFileResult loadOverlayDefinitionFile(Luau::Frontend& 
 
         for (const auto& [name, ty] : checkedModule->exportedTypeBindings)
         {
+            if (skipInvalidTypes && isInvalidType(sourceModule, *checkedModule, name))
+                continue;
             Luau::TypeFun globalTy = Luau::clone(ty, targetArena, cloneState);
             targetScope->exportedTypeBindings[name] = globalTy;
             typesToPersist.push_back(globalTy.type);
@@ -1007,6 +1032,38 @@ static Luau::LoadDefinitionFileResult loadOverlayDefinitionFile(Luau::Frontend& 
     }
 
     return Luau::LoadDefinitionFileResult{true, std::move(parseResult), std::move(sourceModule), std::move(checkedModule)};
+}
+
+void WorkspaceFolder::loadModTypes(const std::string& environment, const Luau::ScopePtr& scope)
+{
+    if (!resolvedModTypesFile)
+        return;
+
+    client->sendLogMessage(lsp::MessageType::Info, "Loading types of the mod: " + *resolvedModTypesFile);
+    auto contents = Luau::FileUtils::readFile(*resolvedModTypesFile);
+    if (!contents)
+    {
+        client->sendLogMessage(lsp::MessageType::Warning, "Failed to read " + *resolvedModTypesFile);
+        return;
+    }
+
+    const auto uri = Uri::file(*resolvedModTypesFile);
+    const std::string packageName = kModTypesPackagePrefix + environment;
+    auto arena = std::make_unique<Luau::TypeArena>();
+    auto stagedScope = std::make_shared<Luau::Scope>(scope);
+    auto result = loadOverlayDefinitionFile(frontend, scope, stagedScope, *arena, *contents, packageName, /* skipInvalidTypes= */ true);
+
+    // The other environments don't have every type of the game, so an error there is not a mistake
+    if (environment == RuntimeEnvironment)
+        publishDefinitionsDiagnostics(uri, result);
+    if (!result.success)
+        return;
+
+    for (const auto& [name, type] : stagedScope->exportedTypeBindings)
+        scope->exportedTypeBindings[name] = type;
+    modTypes.push_back(std::move(arena));
+    definitionsFileState.insert_or_assign(packageName,
+        DefinitionsFileState{TextDocument(uri, "luau", 0, *contents), std::move(result.sourceModule), std::move(result.module)});
 }
 
 void WorkspaceFolder::refreshRuntimeContentOverlay()
@@ -1145,6 +1202,7 @@ void WorkspaceFolder::setupWithConfiguration(const ClientConfiguration& configur
         resolvedDefinitionsFiles = std::move(resolvedTypes.definitionFiles);
         resolvedContentDefinitionsFiles = std::move(resolvedTypes.contentDefinitionFiles);
         resolvedTerrainDefinitionsFiles = std::move(resolvedTypes.terrainDefinitionFiles);
+        resolvedModTypesFile = std::move(resolvedTypes.modTypesFile);
         resolvedDocumentationFiles = std::move(resolvedTypes.documentationFiles);
         fileResolver.hasContentDefinitions = !resolvedContentDefinitionsFiles.empty();
         fileResolver.hasTerrainDefinitions = !resolvedTerrainDefinitionsFiles.empty();

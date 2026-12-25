@@ -993,6 +993,15 @@ std::optional<std::filesystem::path> discoverTerrainDefinitionFile(const std::fi
     return std::nullopt;
 }
 
+static std::optional<std::filesystem::path> discoverModTypesFile(const std::filesystem::path& modDir)
+{
+    const std::filesystem::path sharedDir = modDir / "shared";
+    const std::filesystem::path candidate = sharedDir / "types.d.luau";
+    if (findLooseManifestPath(modDir) && isNonSymlinkDirectory(sharedDir) && isRegularNonSymlinkFile(candidate))
+        return candidate;
+    return std::nullopt;
+}
+
 bool hasBrickadiaManifest(const std::filesystem::path& startDir)
 {
     std::filesystem::path dir = normalizeStartDir(startDir);
@@ -1109,6 +1118,10 @@ BrickadiaResolvedTypes resolveWorkspaceTypeFiles(
 
     const bool hasRootDir = !rootUri.path.empty() && rootUri.scheme == "file";
     const std::filesystem::path rootDir = hasRootDir ? pathFromUtf8(rootUri.fsPath()) : std::filesystem::path{};
+
+    if (hasRootDir)
+        if (auto discovered = discoverModTypesFile(rootDir))
+            result.modTypesFile = pathToUtf8(*discovered);
 
     std::optional<std::filesystem::path> discoveredTerrain;
     bool isTerrainWorkspace = result.definitionFiles.count("@terrain") > 0;

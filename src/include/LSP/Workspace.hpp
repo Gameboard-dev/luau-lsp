@@ -41,6 +41,9 @@ std::string getWordAtPosition(const TextDocument& document, const Luau::Position
 /// Starts the symbols of types that are built into Luau, such as `string`, in that file
 const std::string kBuiltinTypeSymbol = "@luau/type/";
 
+/// The mod's own types are loaded once for each environment, as the package with this prefix and the name of the environment
+inline constexpr const char* kModTypesPackagePrefix = "@mod:";
+
 /// Whether scripts of one environment can use the definitions of the other. Each separate environment has its own definitions.
 bool isSameEnvironment(const std::optional<std::string>& a, const std::optional<std::string>& b);
 
@@ -54,6 +57,8 @@ public:
     WorkspaceFileResolver fileResolver;
     // Outlives frontend so modules referencing runtime overlay types never dangle on teardown.
     std::unique_ptr<Luau::TypeArena> runtimeOverlayTypes;
+    // Also outlives frontend. One arena for each environment.
+    std::vector<std::unique_ptr<Luau::TypeArena>> modTypes;
     Luau::Frontend frontend;
     Luau::TypeCheckLimits limits;
     std::optional<nlohmann::json> definitionsFileMetadata;
@@ -62,6 +67,7 @@ public:
     std::unordered_map<std::string, std::string> resolvedDefinitionsFiles{};
     std::unordered_map<std::string, std::string> resolvedContentDefinitionsFiles{};
     std::unordered_map<std::string, std::string> resolvedTerrainDefinitionsFiles{};
+    std::optional<std::string> resolvedModTypesFile{};
     std::vector<std::string> resolvedDocumentationFiles{};
 
     /// Whether this workspace folder has received configuration data.
@@ -170,6 +176,10 @@ private:
     void loadDocumentation();
     /// Loads definition files into their own environment; hiddenGlobals are builtins the environment does not have.
     void registerEnvironment(const char* name, const std::unordered_map<std::string, std::string>& files, const std::vector<std::string>& hiddenGlobals);
+    /// Makes the types of the mod's own definitions file global in an environment, next to those of the game.
+    /// Types that the environment can't have, such as one that uses `Player` in define scripts, are left out.
+    void loadModTypes(const std::string& environment, const Luau::ScopePtr& scope);
+    void publishDefinitionsDiagnostics(const Uri& uri, const Luau::LoadDefinitionFileResult& result);
     void reportDefinitionsFile(const Uri& uri, const std::string& resolvedFilePath, const Luau::LoadDefinitionFileResult& result);
 
     bool hasBrickadiaRuntimeDefs = false;

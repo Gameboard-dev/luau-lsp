@@ -42,6 +42,11 @@ std::optional<std::string> WorkspaceFolder::getDefinitionsEnvironment(const std:
 {
     if (packageName == "@LSPPlugin")
         return "LSPPlugin";
+    if (Luau::startsWith(packageName, kModTypesPackagePrefix))
+    {
+        auto environment = packageName.substr(std::string_view(kModTypesPackagePrefix).size());
+        return environment == RuntimeEnvironment ? std::nullopt : std::make_optional(environment);
+    }
     if (resolvedContentDefinitionsFiles.count(packageName))
         return ContentEnvironment;
     if (resolvedTerrainDefinitionsFiles.count(packageName))
@@ -347,15 +352,22 @@ static std::string shorten(const std::string& declaration)
 
 const WorkspaceFolder::DefinitionsFileState* WorkspaceFolder::findDefinitionsFile(const Uri& uri, std::string* packageName) const
 {
+    const DefinitionsFileState* result = nullptr;
     for (const auto& [name, state] : definitionsFileState)
     {
         if (state.textDocument.uri() != uri || !state.sourceModule.root)
             continue;
+        // The types of a mod are loaded in several environments, and only the runtime has all of them
+        const bool isRuntime = !getDefinitionsEnvironment(name);
+        if (result && !isRuntime)
+            continue;
         if (packageName)
             *packageName = name;
-        return &state;
+        result = &state;
+        if (isRuntime)
+            break;
     }
-    return nullptr;
+    return result;
 }
 
 static std::optional<DefinitionsName> findDefinitionsName(
@@ -513,6 +525,13 @@ lsp::ReferenceResult WorkspaceFolder::findReferencesOfDefinition(const lsp::Refe
         return std::nullopt;
 
     const auto environment = getDefinitionsEnvironment(packageName);
+    const auto declaration = name->isType ? findDeclaration(environment, name->name, /* isType= */ true) : std::nullopt;
+    // The types of a mod are the same in every environment
+    const bool isModType = declaration && Luau::startsWith(declaration->packageName, kModTypesPackagePrefix);
+    auto isSearched = [&](const std::optional<std::string>& other)
+    {
+        return isModType ? other != "LSPPlugin" : isSameEnvironment(environment, other);
+    };
     std::vector<lsp::Location> result;
     auto add = [&](const Luau::ModuleName& moduleName, const Luau::Location& location)
     {
@@ -533,7 +552,7 @@ lsp::ReferenceResult WorkspaceFolder::findReferencesOfDefinition(const lsp::Refe
     {
         for (const auto& [otherName, state] : definitionsFileState)
         {
-            if (!state.sourceModule.root || !isSameEnvironment(environment, getDefinitionsEnvironment(otherName)) ||
+            if (!state.sourceModule.root || !isSearched(getDefinitionsEnvironment(otherName)) ||
                 state.textDocument.uri().scheme != "file")
                 continue;
             FindTypeUses finder{name->name, &state.textDocument};
@@ -546,7 +565,7 @@ lsp::ReferenceResult WorkspaceFolder::findReferencesOfDefinition(const lsp::Refe
     // Checking a module can add others
     std::vector<Luau::ModuleName> moduleNames;
     for (const auto& [moduleName, _] : frontend.sourceNodes)
-        if (isSameEnvironment(environment, fileResolver.getEnvironmentForModule(moduleName)))
+        if (isSearched(fileResolver.getEnvironmentForModule(moduleName)))
             moduleNames.push_back(moduleName);
 
     for (const auto& moduleName : moduleNames)

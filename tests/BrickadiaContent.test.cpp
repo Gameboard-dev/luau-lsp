@@ -2696,4 +2696,137 @@ TEST_CASE("go_to_definition_of_a_type_uses_the_definitions_of_the_environment")
     }
 }
 
+TEST_CASE("types_of_a_mod_are_global_in_its_scripts")
+{
+    BrickadiaContentFixture f("mymod", ".types", R"(
+declare extern type Player with
+    read name: string
+end
+declare Colors: { Red: number, Blue: number }
+)");
+    f.tempDir.write_child("mymod/bundle.json", R"({"modId":"mymod","dependencies":[]})");
+    const std::string types = R"(
+--- The name of a command
+export type CommandName = "brick" | "other"
+export type UsesPrefab = { prefab: Prefab }
+export type Handler = (caller: Player?, name: CommandName) -> ()
+export type ColorName = keyof<typeof(Colors)>
+)";
+    const Uri typesUri = Uri::file(f.tempDir.write_child("mymod/shared/types.d.luau", types));
+
+    // The types are loaded with the workspace
+    auto reload = [&]
+    {
+        const Uri rootUri = f.workspace->rootUri;
+        f.workspace = std::make_unique<WorkspaceFolder>(f.client.get(), "$TEST_WORKSPACE", rootUri, std::nullopt);
+        f.workspace->fileResolver.defaultConfig.mode = Luau::Mode::Strict;
+        f.workspace->setupWithConfiguration(f.client->globalConfig);
+        f.workspace->isReady = true;
+    };
+    reload();
+    REQUIRE(f.workspace->isDefinitionFile(typesUri));
+
+    int documents = 0;
+    auto errors = [&](const std::string& directory, const std::string& source)
+    {
+        std::string result;
+        for (const auto& diagnostic : f.diagnostics(directory + "/script" + std::to_string(documents++) + ".luau", source))
+            if (diagnostic.severity == lsp::DiagnosticSeverity::Error)
+                result += diagnostic.message + "\n";
+        return result;
+    };
+
+    SUBCASE("in every environment")
+    {
+        for (const std::string directory : {"server", "define", "shared"})
+        {
+            CAPTURE(directory);
+            CHECK_EQ(errors(directory, "local x: CommandName = 'brick' print(x)"), "");
+            CHECK_NE(errors(directory, "local x: CommandName = 'nope' print(x)"), "");
+        }
+    }
+
+    SUBCASE("with the types of the game")
+    {
+        CHECK_EQ(errors("server", "local x: Handler = function(caller, name) print(caller and caller.name, name) end print(x)"), "");
+        CHECK_NE(errors("server", "local x: Handler = function(caller: number, name) end print(x)"), "");
+        // Define scripts have no `Player`, which only leaves out the types that use it
+        CHECK_NE(errors("define", "local x: Handler? = nil print(x)").find("Unknown type 'Handler'"), std::string::npos);
+        CHECK_EQ(errors("define", "local x: UsesPrefab? = nil print(x)"), "");
+        // A mistake in one type doesn't take away the others
+        CHECK_NE(errors("server", "local x: UsesPrefab? = nil print(x)").find("Unknown type 'UsesPrefab'"), std::string::npos);
+    }
+
+    SUBCASE("a type can be computed from a global of the game")
+    {
+        if (!FFlag::LuauSolverV2)
+            return;
+        CHECK_EQ(errors("server", "local x: ColorName = 'Red' print(x)"), "");
+        CHECK_NE(errors("server", "local x: ColorName = 'Pink' print(x)"), "");
+    }
+
+    SUBCASE("a script can have its own type of the same name")
+    {
+        CHECK_EQ(errors("server", "type CommandName = number local x: CommandName = 1 print(x)"), "");
+    }
+
+    SUBCASE("can be looked up")
+    {
+        for (const std::string directory : {"server", "define"})
+        {
+            CAPTURE(directory);
+            auto [source, marker] = sourceWithMarker("local x: Command|Name = 'brick'");
+            const Uri uri = f.openDoc(directory + "/lookup.luau", source);
+            auto definition = f.workspace->gotoDefinition(lsp::DefinitionParams{lsp::TextDocumentIdentifier{uri}, marker}, nullptr);
+            REQUIRE_EQ(definition.size(), 1);
+            CHECK_EQ(definition[0].uri, typesUri);
+            CHECK_EQ(definition[0].range.start.line, 2);
+
+            lsp::HoverParams params;
+            params.textDocument = lsp::TextDocumentIdentifier{uri};
+            params.position = marker;
+            auto hover = f.workspace->hover(params, nullptr);
+            REQUIRE(hover);
+            CHECK_NE(hover->contents.value.find("The name of a command"), std::string::npos);
+        }
+    }
+
+    SUBCASE("references are found in every environment")
+    {
+        for (const std::string path : {"server/a.luau", "define/a.luau"})
+        {
+            const Uri uri = f.openDoc(path, "local x: CommandName = 'brick'");
+            f.workspace->frontend.parse(f.workspace->fileResolver.getModuleName(uri));
+        }
+        lsp::ReferenceParams params;
+        params.textDocument = lsp::TextDocumentIdentifier{typesUri};
+        params.position = lsp::Position{2, 15};
+        params.context.includeDeclaration = true;
+        auto result = f.workspace->references(params, nullptr);
+        REQUIRE(result);
+        // The declaration, the use in `Handler`, and one in each script
+        CHECK_EQ(result->size(), 4);
+    }
+
+    SUBCASE("changes are noticed")
+    {
+        CHECK_FALSE(f.workspace->hasDefinitionFileChangedOnDisk(typesUri));
+        f.tempDir.write_child("mymod/shared/types.d.luau", "export type Renamed = number\n");
+        CHECK(f.workspace->hasDefinitionFileChangedOnDisk(typesUri));
+        reload();
+        CHECK_EQ(errors("server", "local x: Renamed = 1 print(x)"), "");
+        CHECK_NE(errors("server", "local x: CommandName = 'brick' print(x)"), "");
+    }
+
+    SUBCASE("only of a trusted mod")
+    {
+        ClientTypesConfiguration config;
+        const Uri rootUri = f.workspace->rootUri;
+        CHECK(resolveWorkspaceTypeFiles(rootUri, {}, {}, {}, {}, config).modTypesFile);
+        CHECK_FALSE(resolveWorkspaceTypeFiles(rootUri, {}, {}, {}, {}, config, /* workspaceTrusted= */ false).modTypesFile);
+        std::filesystem::remove(std::filesystem::path(rootUri.fsPath()) / "bundle.json");
+        CHECK_FALSE(resolveWorkspaceTypeFiles(rootUri, {}, {}, {}, {}, config).modTypesFile);
+    }
+}
+
 TEST_SUITE_END();

@@ -980,7 +980,8 @@ static bool equalsIgnoreCaseAscii(std::string_view a, std::string_view b)
 static bool isAutoDiscoveredDefinitionFilename(std::string_view filename)
 {
     return equalsIgnoreCaseAscii(filename, "Brickadia.d.luau") || equalsIgnoreCaseAscii(filename, "BrickadiaContent.d.luau") ||
-           equalsIgnoreCaseAscii(filename, "BrickadiaTerrain.d.luau") || equalsIgnoreCaseAscii(filename, "Terrain.d.luau");
+           equalsIgnoreCaseAscii(filename, "BrickadiaTerrain.d.luau") || equalsIgnoreCaseAscii(filename, "Terrain.d.luau") ||
+           equalsIgnoreCaseAscii(filename, "types.d.luau");
 }
 
 void LanguageServer::reloadWorkspace(const WorkspaceFolderPtr& workspace)
@@ -1117,7 +1118,8 @@ void LanguageServer::onDidChangeWatchedFiles(const lsp::DidChangeWatchedFilesPar
                     client->terrainDefinitionsFiles, client->documentationFiles, config.types, client->workspaceTrusted);
                 if (nextTypes.definitionFiles != ws->resolvedDefinitionsFiles ||
                     nextTypes.contentDefinitionFiles != ws->resolvedContentDefinitionsFiles ||
-                    nextTypes.terrainDefinitionFiles != ws->resolvedTerrainDefinitionsFiles)
+                    nextTypes.terrainDefinitionFiles != ws->resolvedTerrainDefinitionsFiles ||
+                    nextTypes.modTypesFile != ws->resolvedModTypesFile)
                 {
                     addUnique(workspacesToReload, ws);
                     continue;

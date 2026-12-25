@@ -1031,10 +1031,15 @@ std::optional<std::string> WorkspaceFolder::getDocumentationForTypeReference(con
     }
     else
     {
-        auto typeLocation = lookupTypeLocation(*scope, typeName);
-        if (!typeLocation)
+        if (auto typeLocation = lookupTypeLocation(*scope, typeName))
+            return printMoonwaveDocumentation(getComments(moduleName, *typeLocation));
+
+        // A type that is global, from a definitions file
+        auto declared = findDeclaration(fileResolver.getEnvironmentForModule(moduleName), typeName, /* isType= */ true);
+        if (!declared)
             return std::nullopt;
-        return printMoonwaveDocumentation(getComments(moduleName, *typeLocation));
+        auto documentation = printMoonwaveDocumentation(getComments(declared->packageName, declared->nameLocation));
+        return documentation.empty() ? std::nullopt : std::make_optional(documentation);
     }
 }
 
