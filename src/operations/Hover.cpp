@@ -932,7 +932,11 @@ std::optional<lsp::Hover> WorkspaceFolder::computeHover(const lsp::HoverParams& 
         typeString = showConstantFields(*type, typeString);
         if (index && documentationLocation)
         {
-            if (auto value = findConstantText(documentationLocation->moduleName, documentationLocation->location))
+            auto value = findConstantText(documentationLocation->moduleName, documentationLocation->location);
+            // Where the field is declared doesn't always say what it holds, such as in a type
+            if (!value)
+                value = findConstantText(moduleName, index);
+            if (value)
                 typeString = std::string(index->index.value) + ": " + typeString + " = " + *value;
             else if (auto registry = printOverlaidRegistry(documentationLocation->moduleName, documentationLocation->location))
                 typeString = *registry;

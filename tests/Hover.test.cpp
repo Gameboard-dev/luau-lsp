@@ -2249,7 +2249,8 @@ TEST_CASE_FIXTURE(Fixture, "hovering_a_constant_variable_shows_its_value")
         {"LETTER .. (\"=\" .. REPEAT)", "string = \"%a=+\""},
         {"`\"{LETTER}'\\n`", "string = \"\\\"%a'\\n\""},
         {"`{COUNTER}`", "string"},
-        {"LETTER:upper()", "string"},
+        {"LETTER:upper()", "string = \"%A\""},
+        {"LETTER:rep(2)", "string"},
     };
     for (size_t i = 0; i < constants.size(); ++i)
     {
@@ -2263,6 +2264,81 @@ TEST_CASE_FIXTURE(Fixture, "hovering_a_constant_variable_shows_its_value")
             REQUIRE(result);
             CHECK_EQ(result->contents.value, codeBlock("luau", "const NAME: " + expected));
         }
+    }
+}
+
+TEST_CASE_FIXTURE(Fixture, "hovering_a_field_of_a_table_that_a_function_returns_shows_its_value")
+{
+    newDocument("types.luau", R"(
+        export type Command = {
+            --- What players type.
+            read NAME: string,
+            read ID: string,
+        }
+        return {}
+    )");
+    newDocument("metadata.luau", R"(
+        const TYPE = require("./types.luau")
+        const MOD_ID = "my_mod"
+        local function newCommand(name: string): TYPE.Command
+            return table.freeze({
+                NAME = name,
+                ID = `{MOD_ID}:{name:lower()}`,
+            })
+        end
+        const COMMANDS = table.freeze({
+            Brick = newCommand("brick"),
+            GetPosition = newCommand("getPosition"),
+        })
+        return { COMMANDS = COMMANDS }
+    )");
+
+    const std::vector<std::pair<std::string, std::string>> fields{
+        {"METADATA.COMMANDS.Brick.NAME", "NAME: string = \"brick\""},
+        {"METADATA.COMMANDS.Brick.ID", "ID: string = \"my_mod:brick\""},
+        {"METADATA.COMMANDS.GetPosition.NAME", "NAME: string = \"getPosition\""},
+        {"METADATA.COMMANDS.GetPosition.ID", "ID: string = \"my_mod:getposition\""},
+    };
+    for (size_t i = 0; i < fields.size(); ++i)
+    {
+        const auto& [field, expected] = fields[i];
+        CAPTURE(field);
+        const std::string start = "print(" + field;
+        auto uri = newDocument(std::to_string(i) + ".luau", "const METADATA = require(\"./metadata.luau\")\n" + start + ")\n");
+        auto result =
+            workspace.hover(lsp::HoverParams{lsp::TextDocumentIdentifier{uri}, lsp::Position{1, static_cast<unsigned>(start.size() - 1)}}, nullptr);
+        REQUIRE(result);
+        CHECK_NE(result->contents.value.find(codeBlock("luau", expected)), std::string::npos);
+    }
+}
+
+TEST_CASE_FIXTURE(Fixture, "hovering_a_field_of_a_table_that_a_function_returns_shows_no_value_if_it_can_differ")
+{
+    const std::string type = "type Item = { NAME: string }\n";
+    const std::vector<std::string> sources{
+        // The function changes its argument
+        "local function new(name: string): Item name ..= \"!\" return { NAME = name } end\nlocal item = new(\"a\")\n",
+        // What it returns depends on something else
+        "local function new(name: string): Item if math.random() > 0.5 then return { NAME = \"b\" } end return { NAME = name } end\n"
+        "local item = new(\"a\")\n",
+        // The argument is not known
+        "local function new(name: string): Item return { NAME = name } end\nlocal item = new(tostring(math.random()))\n",
+        "local function new(name: string?): Item return { NAME = name :: any } end\nlocal item = new()\n",
+        // The field or the variable is changed later
+        "local function new(name: string): Item return { NAME = name } end\nlocal item = new(\"a\")\nitem.NAME = \"b\"\n",
+        "local function new(name: string): Item return { NAME = name } end\nlocal item = new(\"a\")\nitem = new(\"b\")\n",
+        // The function never returns
+        "local function new(name: string): Item return new(name) end\nlocal item = new(\"a\")\n",
+    };
+    for (size_t i = 0; i < sources.size(); ++i)
+    {
+        CAPTURE(sources[i]);
+        const std::string source = type + sources[i];
+        auto uri = newDocument(std::to_string(i) + ".luau", source + "print(item.NAME)\n");
+        auto line = static_cast<unsigned>(std::count(source.begin(), source.end(), '\n'));
+        auto result = workspace.hover(lsp::HoverParams{lsp::TextDocumentIdentifier{uri}, lsp::Position{line, 12}}, nullptr);
+        REQUIRE(result);
+        CHECK_EQ(result->contents.value, codeBlock("luau", "string"));
     }
 }
 

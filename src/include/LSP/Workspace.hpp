@@ -282,8 +282,10 @@ public:
     /// Finds the module that a local variable is declared with, as in `local Module = require("./module")`
     std::optional<Luau::ModuleName> findRequiredModule(const Luau::ModuleName& moduleName, const Luau::Location& nameLocation);
     /// The value that a table field or local variable always holds: a literal as it is written in the code, or the text of a string that is
-    /// built from other constants of the same file
+    /// built from other constants
     std::optional<std::string> findConstantText(const Luau::ModuleName& moduleName, const Luau::Location& nameLocation);
+    /// The value that an expression always has, such as a field of a table that a function returns
+    std::optional<std::string> findConstantText(const Luau::ModuleName& moduleName, Luau::AstExpr* expr);
     /// Adds the values of constants to the printed fields of a table, such as `NotFound: string = "Not found."`
     std::string showConstantFields(const Luau::TypeId type, const std::string& printedType);
     std::string getSourceText(const Luau::ModuleName& moduleName, const Luau::Location& location);

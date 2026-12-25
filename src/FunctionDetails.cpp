@@ -1,6 +1,7 @@
 #include "LSP/FunctionDetails.hpp"
 
 #include <map>
+#include <memory>
 #include <set>
 #include <string_view>
 
@@ -73,6 +74,16 @@ struct FindDeclaredValue : public Luau::AstVisitor
         return true;
     }
 
+    bool visit(Luau::AstStatLocalFunction* stat) override
+    {
+        if (stat->name->location == nameLocation)
+        {
+            value = stat->func;
+            local = stat->name;
+        }
+        return true;
+    }
+
     bool visit(Luau::AstStatAssign* stat) override
     {
         for (size_t i = 0; i < stat->vars.size && i < stat->values.size; ++i)
@@ -100,7 +111,7 @@ struct FindReassignment : public Luau::AstVisitor
 
     void check(Luau::AstExpr* target, Luau::AstExpr* value)
     {
-        if (value == declared.value)
+        if (value && value == declared.value)
             return;
         if (auto local = target->as<Luau::AstExprLocal>())
             found |= declared.local && local->local == declared.local;
@@ -169,49 +180,213 @@ Luau::AstExpr* findConstantValue(Luau::AstStatBlock* root, const Luau::Location&
     return value && isLiteral(value) ? value : nullptr;
 }
 
-/// Works out a string that is built from literals and other constants of the same file, as in `{NAME}: `
-struct StringEvaluator
+/// Works out what an expression always holds, by following variables, fields, modules and calls to functions that only return something
+struct ConstantEvaluator
 {
-    Luau::AstStatBlock* root;
-    /// Keeps hovering quick when constants use each other many times
-    int remainingParts = 100;
+    WorkspaceFolder& workspace;
+    /// Keeps hovering quick when constants use each other many times, and stops at functions that call themselves
+    int remainingSteps = 200;
 
-    std::optional<std::string> evaluate(Luau::AstExpr* expr)
+    struct Frame;
+
+    /// An expression, and what the arguments around it are. Text that isn't written anywhere has no expression.
+    struct Value
     {
-        if (--remainingParts < 0)
-            return std::nullopt;
+        std::shared_ptr<const Frame> frame;
+        Luau::AstExpr* expr = nullptr;
+        std::string text;
+    };
 
-        if (auto string = expr->as<Luau::AstExprConstantString>())
-            return std::string(string->value.data, string->value.size);
-        if (auto group = expr->as<Luau::AstExprGroup>())
-            return evaluate(group->expr);
-        if (auto variable = expr->as<Luau::AstExprLocal>())
+    struct Frame
+    {
+        Luau::ModuleName moduleName;
+        Luau::AstStatBlock* root = nullptr;
+        /// An argument that isn't known has no value
+        std::map<Luau::AstLocal*, std::optional<Value>> arguments;
+    };
+
+    std::shared_ptr<const Frame> openModule(const Luau::ModuleName& moduleName)
+    {
+        auto sourceModule = workspace.frontend.getSourceModule(moduleName);
+        if (!sourceModule || !sourceModule->root)
+            return nullptr;
+        return std::make_shared<Frame>(Frame{moduleName, sourceModule->root, {}});
+    }
+
+    /// Follows an expression until it is a literal, a table, a function or text
+    std::optional<Value> resolve(const Value& value)
+    {
+        if (--remainingSteps < 0)
+            return std::nullopt;
+        if (!value.expr)
+            return value;
+
+        const auto& frame = value.frame;
+        if (auto group = value.expr->as<Luau::AstExprGroup>())
+            return resolve({frame, group->expr});
+        if (auto assertion = value.expr->as<Luau::AstExprTypeAssertion>())
+            return resolve({frame, assertion->expr});
+        if (auto variable = value.expr->as<Luau::AstExprLocal>())
         {
-            auto value = findDeclaredValue(root, variable->local->location);
-            return value ? evaluate(value) : std::nullopt;
+            if (auto argument = frame->arguments.find(variable->local); argument != frame->arguments.end())
+                return argument->second ? resolve(*argument->second) : std::nullopt;
+            auto declared = findDeclaredValue(frame->root, variable->local->location);
+            return declared ? resolve({frame, declared}) : std::nullopt;
         }
-        if (auto binary = expr->as<Luau::AstExprBinary>(); binary && binary->op == Luau::AstExprBinary::Concat)
+        if (auto index = value.expr->as<Luau::AstExprIndexName>())
+            return resolveField({frame, index->expr}, index->index.value);
+        if (auto call = value.expr->as<Luau::AstExprCall>())
+            return resolveCall(frame, call);
+        if (value.expr->is<Luau::AstExprInterpString>() || value.expr->is<Luau::AstExprBinary>())
         {
-            auto left = evaluate(binary->left);
-            auto right = left ? evaluate(binary->right) : std::nullopt;
+            auto text = joinText(value);
+            return text ? std::make_optional(Value{nullptr, nullptr, *text}) : std::nullopt;
+        }
+        return value;
+    }
+
+    std::optional<std::string> resolveText(const Value& value)
+    {
+        auto resolved = resolve(value);
+        if (!resolved)
+            return std::nullopt;
+        if (!resolved->expr)
+            return resolved->text;
+        auto string = resolved->expr->as<Luau::AstExprConstantString>();
+        return string ? std::make_optional(std::string(string->value.data, string->value.size)) : std::nullopt;
+    }
+
+private:
+    std::optional<std::string> joinText(const Value& value)
+    {
+        if (auto binary = value.expr->as<Luau::AstExprBinary>())
+        {
+            auto left = binary->op == Luau::AstExprBinary::Concat ? resolveText({value.frame, binary->left}) : std::nullopt;
+            auto right = left ? resolveText({value.frame, binary->right}) : std::nullopt;
             return right ? std::make_optional(*left + *right) : std::nullopt;
         }
-        if (auto interpolated = expr->as<Luau::AstExprInterpString>())
+
+        auto interpolated = value.expr->as<Luau::AstExprInterpString>();
+        std::string result;
+        for (size_t i = 0; i < interpolated->strings.size; ++i)
         {
-            std::string result;
-            for (size_t i = 0; i < interpolated->strings.size; ++i)
-            {
-                result.append(interpolated->strings.data[i].data, interpolated->strings.data[i].size);
-                if (i >= interpolated->expressions.size)
-                    continue;
-                auto part = evaluate(interpolated->expressions.data[i]);
-                if (!part)
-                    return std::nullopt;
-                result += *part;
-            }
-            return result;
+            result.append(interpolated->strings.data[i].data, interpolated->strings.data[i].size);
+            if (i >= interpolated->expressions.size)
+                continue;
+            auto part = resolveText({value.frame, interpolated->expressions.data[i]});
+            if (!part)
+                return std::nullopt;
+            result += *part;
+        }
+        return result;
+    }
+
+    std::optional<Value> resolveField(const Value& holder, std::string_view name)
+    {
+        auto resolved = resolve(holder);
+        auto table = resolved && resolved->expr ? resolved->expr->as<Luau::AstExprTable>() : nullptr;
+        if (!table)
+            return std::nullopt;
+        for (const auto& item : table->items)
+        {
+            auto key = item.key ? item.key->as<Luau::AstExprConstantString>() : nullptr;
+            if (!key || std::string_view(key->value.data, key->value.size) != name)
+                continue;
+            // There is no value if the field is changed later, either where the table is made or where it is used
+            auto declared = findDeclaredValue(resolved->frame->root, key->location);
+            const bool isElsewhere = holder.frame->root != resolved->frame->root;
+            if (isElsewhere && isReassigned(holder.frame->root, nullptr, name))
+                return std::nullopt;
+            return declared ? resolve({resolved->frame, declared}) : std::nullopt;
         }
         return std::nullopt;
+    }
+
+    std::optional<Value> resolveCall(const std::shared_ptr<const Frame>& frame, Luau::AstExprCall* call)
+    {
+        auto method = call->func->as<Luau::AstExprIndexName>();
+        if (method && call->self)
+            return call->args.size == 0 ? changeCase({frame, method->expr}, method->index.value) : std::nullopt;
+
+        auto library = method ? method->expr->as<Luau::AstExprGlobal>() : nullptr;
+        if (library && library->name == "table" && method->index == "freeze" && call->args.size == 1)
+            return resolve({frame, call->args.data[0]});
+
+        if (auto trace = workspace.frontend.requireTrace.find(frame->moduleName); trace != workspace.frontend.requireTrace.end())
+            if (auto required = trace->second.exprs.find(call))
+                return resolveModule(required->name);
+
+        auto callee = resolve({frame, call->func});
+        auto function = callee && callee->expr ? callee->expr->as<Luau::AstExprFunction>() : nullptr;
+        auto returned = function ? findReturnedValue(function->body) : nullptr;
+        if (!returned || function->self)
+            return std::nullopt;
+
+        auto inside = std::make_shared<Frame>(*callee->frame);
+        for (size_t i = 0; i < function->args.size; ++i)
+        {
+            auto& argument = inside->arguments[function->args.data[i]];
+            argument = i < call->args.size && !isReassigned(function->body, function->args.data[i])
+                           ? std::make_optional(Value{frame, call->args.data[i]})
+                           : std::nullopt;
+        }
+        return resolve({inside, returned});
+    }
+
+    std::optional<Value> changeCase(const Value& value, std::string_view method)
+    {
+        if (method != "lower" && method != "upper")
+            return std::nullopt;
+        auto text = resolveText(value);
+        if (!text)
+            return std::nullopt;
+        // Like Luau, this only changes the letters of ASCII
+        for (char& c : *text)
+        {
+            if (method == "lower" && c >= 'A' && c <= 'Z')
+                c += 'a' - 'A';
+            else if (method == "upper" && c >= 'a' && c <= 'z')
+                c -= 'a' - 'A';
+        }
+        return Value{nullptr, nullptr, *text};
+    }
+
+    std::optional<Value> resolveModule(const Luau::ModuleName& moduleName)
+    {
+        auto frame = openModule(moduleName);
+        if (!frame || frame->root->body.size == 0)
+            return std::nullopt;
+        auto returned = getOnlyReturnedValue(frame->root->body.data[frame->root->body.size - 1]);
+        return returned ? resolve({frame, returned}) : std::nullopt;
+    }
+
+    static Luau::AstExpr* getOnlyReturnedValue(Luau::AstStat* stat)
+    {
+        auto returned = stat->as<Luau::AstStatReturn>();
+        return returned && returned->list.size == 1 ? returned->list.data[0] : nullptr;
+    }
+
+    /// What a function returns, if it does nothing before that except for declaring variables
+    static Luau::AstExpr* findReturnedValue(Luau::AstStatBlock* body)
+    {
+        for (auto stat : body->body)
+        {
+            if (auto returned = getOnlyReturnedValue(stat))
+                return returned;
+            if (!stat->is<Luau::AstStatLocal>() && !stat->is<Luau::AstStatLocalFunction>())
+                return nullptr;
+        }
+        return nullptr;
+    }
+
+    static bool isReassigned(Luau::AstStatBlock* block, Luau::AstLocal* argument, std::string_view field = {})
+    {
+        FindDeclaredValue declared{Luau::Location{}};
+        declared.local = argument;
+        declared.field = field;
+        FindReassignment reassignment{declared};
+        block->visit(&reassignment);
+        return reassignment.found;
     }
 };
 
@@ -477,12 +652,19 @@ std::optional<std::string> WorkspaceFolder::findConstantText(const Luau::ModuleN
 {
     auto sourceModule = frontend.getSourceModule(moduleName);
     auto value = sourceModule && sourceModule->root ? findDeclaredValue(sourceModule->root, nameLocation) : nullptr;
+    return value ? findConstantText(moduleName, value) : std::nullopt;
+}
+
+std::optional<std::string> WorkspaceFolder::findConstantText(const Luau::ModuleName& moduleName, Luau::AstExpr* expr)
+{
+    ConstantEvaluator evaluator{*this};
+    auto frame = evaluator.openModule(moduleName);
+    auto value = frame ? evaluator.resolve({frame, expr}) : std::nullopt;
     if (!value)
         return std::nullopt;
-    if (isLiteral(value))
-        return getSourceText(moduleName, value->location);
-    auto string = StringEvaluator{sourceModule->root}.evaluate(value);
-    return string ? std::make_optional(quote(*string)) : std::nullopt;
+    if (!value->expr)
+        return quote(value->text);
+    return isLiteral(value->expr) ? std::make_optional(getSourceText(value->frame->moduleName, value->expr->location)) : std::nullopt;
 }
 
 std::string WorkspaceFolder::showConstantFields(const Luau::TypeId type, const std::string& printedType)
